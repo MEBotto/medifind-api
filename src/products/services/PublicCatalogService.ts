@@ -22,6 +22,28 @@ export class PublicCatalogService {
     return { data: products, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
   }
 
+  async detail(productId: string) {
+    const product = await AppDataSource.getRepository(CatalogProduct).findOne({
+      where: { id: productId }, relations: { laboratory: true, category: true },
+    });
+    if (!product) throw new AppError(404, 'Catalog product not found');
+    return product;
+  }
+
+  async listingDetail(id: string) {
+    const listing = await AppDataSource.getRepository(PharmacyProduct).findOne({
+      where: { id, active: true }, relations: { product: { laboratory: true, category: true }, pharmacy: true },
+    });
+    if (!listing || listing.quantity <= 0) throw new AppError(404, 'Listing not found');
+    const { pharmacy } = listing;
+    return {
+      listingId: listing.id, product: listing.product, price: listing.price,
+      available: true, updatedAt: listing.updatedAt,
+      pharmacy: { id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
+        lat: pharmacy.lat, lng: pharmacy.lng, phone: pharmacy.phone, weeklyHours: pharmacy.weeklyHours },
+    };
+  }
+
   async pharmacies(productId: string, filters: ProductPharmaciesQuery) {
     const product = await AppDataSource.getRepository(CatalogProduct).findOne({
       where: { id: productId }, relations: { laboratory: true, category: true },
@@ -59,6 +81,7 @@ export class PublicCatalogService {
     const { entities, raw } = await qb.skip((filters.page - 1) * filters.limit)
       .take(filters.limit).getRawAndEntities();
     const pharmacies = entities.map((listing, index) => ({
+      listingId: listing.id,
       pharmacy: {
         id: listing.pharmacy.id,
         name: listing.pharmacy.name,
