@@ -1,3 +1,9 @@
+import { z } from 'zod';
+import AppDataSource from '@/data-source';
+import { User } from '../models/User';
+import { toPublicUser } from '../utils/public-user';
+import { sendSuccess } from '@/utils/api.utils';
+import { AppError } from '@/middleware/error.middleware';
 import { Router } from 'express';
 import UsersController from '../controllers/UsersController';
 import UsersRepository from '../repositories/UsersRepository';
@@ -20,6 +26,28 @@ const usersController = new UsersController(usersService);
 router.use(authenticateJWT, requireRole('ADMIN'));
 
 router.post('/', validate(AdminCreateUserSchema), createAdminUser);
+router.get('/', async (req, res, next) => {
+  try {
+    const parsed = z.object({
+      page: z.coerce.number().int().min(1).max(10000).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(20),
+      search: z.string().trim().max(150).optional(),
+      role: z.string().trim().max(50).optional(),
+    }).strict().safeParse(req.query);
+    if (!parsed.success) throw new AppError(400, 'Invalid user filters');
+    const { page, limit, search, role } = parsed.data;
+    const query = AppDataSource.getRepository(User).createQueryBuilder('account')
+      .leftJoinAndSelect('account.role', 'role')
+      .leftJoinAndSelect('account.pharmacy', 'pharmacy')
+      .select(['account.id', 'account.username', 'account.email', 'role.id', 'role.code', 'pharmacy.id']);
+    if (search) query.andWhere('(strpos(lower(account.username), lower(:search)) > 0 OR strpos(lower(account.email), lower(:search)) > 0)', { search });
+    if (role) query.andWhere('role.code = :role', { role });
+    const [users, total] = await query.orderBy('account.username', 'ASC').addOrderBy('account.id', 'ASC')
+      .skip((page - 1) * limit).take(limit).getManyAndCount();
+    sendSuccess(res, { data: users.map(user => ({ ...toPublicUser(user), pharmacyId: user.pharmacy?.id ?? null })),
+      total, page, limit, totalPages: Math.ceil(total / limit) });
+  } catch (error) { next(error); }
+});
 router.get('/:id', usersController.getUserById);
 router.put('/:id', validate(UpdateUserSchema), usersController.updateUser);
 router.delete('/:id', usersController.deleteUser);
