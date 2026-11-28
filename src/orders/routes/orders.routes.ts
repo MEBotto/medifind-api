@@ -1,21 +1,14 @@
 import { Router } from 'express';
-import OrdersController from '../controllers/OrdersController';
-import OrdersRepository from '../repositories/OrdersRepository';
-import OrdersService from '../services/OrdersService';
-import { validate } from '@/middleware/validation.middleware';
 import { authenticateJWT } from '@/middleware/auth.middleware';
-import { CreateOrderSchema, UpdateOrderSchema } from '../dtos/order.dto';
+import { sendError } from '@/utils/api.utils';
 
 const router = Router();
 
-const repository = new OrdersRepository();
-const service = new OrdersService(repository);
-const controller = new OrdersController(service);
-
-router.post('/', authenticateJWT, validate(CreateOrderSchema), controller.create);
-router.get('/', authenticateJWT, controller.getAll);
-router.get('/:id', authenticateJWT, controller.getById);
-router.put('/:id', authenticateJWT, validate(UpdateOrderSchema), controller.update);
-router.delete('/:id', authenticateJWT, controller.delete);
+// Legacy unrestricted CRUD is intentionally unavailable until scoped
+// reads and transactional writes replace it.
+router.use(authenticateJWT);
+router.use((_req, res) => {
+  sendError(res, 'Operaciones de pedidos temporalmente no disponibles', 503);
+});
 
 export default router;
