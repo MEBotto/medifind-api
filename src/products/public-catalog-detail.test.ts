@@ -1,0 +1,52 @@
+import request from 'supertest';
+import express from 'express';
+import AppDataSource from '@/data-source';
+import router from './routes/public-catalog.routes';
+
+const id = '123e4567-e89b-42d3-a456-426614174000';
+const product = { id, name: 'Test product' };
+const pharmacy = { id, name: 'Test pharmacy', adress: 'Test address', weeklyHours: [] };
+const listing = { id, product, pharmacy, active: true, quantity: 2, price: '12.50' };
+const findOne = jest.fn();
+const app = express();
+app.use('/catalog', router);
+app.use((error: { statusCode?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  res.status(error.statusCode ?? 500).end();
+});
+
+beforeEach(() => {
+  findOne.mockReset();
+  jest.spyOn(AppDataSource, 'getRepository').mockReturnValue({ findOne } as unknown as ReturnType<typeof AppDataSource.getRepository>);
+});
+afterEach(() => jest.restoreAllMocks());
+
+describe('Public catalog detail', () => {
+  it('returns the global product', async () => {
+    findOne.mockResolvedValue(product);
+    const response = await request(app).get('/catalog/' + id);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(product);
+  });
+  it('returns a pharmacy listing without exposing stock', async () => {
+    findOne.mockResolvedValue(listing);
+    const response = await request(app).get('/catalog/listings/' + id);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ listingId: id, product, price: '12.50', available: true });
+    expect(response.body).not.toHaveProperty('quantity');
+    expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id, active: true } }));
+  });
+  it('rejects unavailable listings', async () => {
+    findOne.mockResolvedValueOnce({ ...listing, quantity: 0 }).mockResolvedValueOnce(null);
+    expect((await request(app).get('/catalog/listings/' + id)).status).toBe(404);
+    expect((await request(app).get('/catalog/listings/' + id)).status).toBe(404);
+  });
+  it('rejects missing products', async () => {
+    findOne.mockResolvedValue(null);
+    expect((await request(app).get('/catalog/' + id)).status).toBe(404);
+  });
+  it('validates identifiers before querying', async () => {
+    expect((await request(app).get('/catalog/invalid')).status).toBe(400);
+    expect((await request(app).get('/catalog/listings/invalid')).status).toBe(400);
+    expect(findOne).not.toHaveBeenCalled();
+  });
+});

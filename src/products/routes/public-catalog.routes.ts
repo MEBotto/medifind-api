@@ -24,4 +24,20 @@ router.get('/:productId/pharmacies', async (req: Request, res: Response, next: N
   } catch (error) { next(error); }
 });
 
+router.get('/listings/:listingId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = PublicProductIdSchema.safeParse(req.params.listingId);
+    if (!parsed.success) throw new AppError(400, 'Invalid listing id');
+    res.json(await service.listingDetail(parsed.data));
+  } catch (error) { next(error); }
+});
+
+router.get('/:productId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = PublicProductIdSchema.safeParse(req.params.productId);
+    if (!parsed.success) throw new AppError(400, 'Invalid product id');
+    res.json(await service.detail(parsed.data));
+  } catch (error) { next(error); }
+});
+
 export default router;
