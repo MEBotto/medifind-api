@@ -1,12 +1,41 @@
 import { Router } from 'express';
-import { authenticateJWT } from '@/middleware/auth.middleware';
-import { sendError } from '@/utils/api.utils';
+import { z } from 'zod';
+import { authenticateJWT, AuthRequest } from '@/middleware/auth.middleware';
+import { sendError, sendSuccess } from '@/utils/api.utils';
+import CustomerOrdersRepository from '../repositories/CustomerOrdersRepository';
 
 const router = Router();
+const repository = new CustomerOrdersRepository();
+const pagination = z.object({
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
 
-// Legacy unrestricted CRUD is intentionally unavailable until scoped
-// reads and transactional writes replace it.
 router.use(authenticateJWT);
+
+router.get('/me', async (req: AuthRequest, res, next) => {
+  try {
+    if (!req.user) { sendError(res, 'Authentication required', 401); return; }
+    const parsed = pagination.safeParse(req.query);
+    if (!parsed.success) { sendError(res, 'Invalid pagination', 400); return; }
+    const { page, limit } = parsed.data;
+    const [orders, total] = await repository.findAll(req.user.id, page, limit);
+    sendSuccess(res, { orders, total, page, limit });
+  } catch (error) { next(error); }
+});
+
+router.get('/me/:id', async (req: AuthRequest, res, next) => {
+  try {
+    if (!req.user) { sendError(res, 'Authentication required', 401); return; }
+    const parsed = z.string().uuid().safeParse(req.params.id);
+    if (!parsed.success) { sendError(res, 'Invalid order ID', 400); return; }
+    const order = await repository.findById(req.user.id, parsed.data);
+    if (!order) { sendError(res, 'Order not found', 404); return; }
+    sendSuccess(res, order);
+  } catch (error) { next(error); }
+});
+
+// Legacy unrestricted CRUD remains disabled.
 router.use((_req, res) => {
   sendError(res, 'Operaciones de pedidos temporalmente no disponibles', 503);
 });
