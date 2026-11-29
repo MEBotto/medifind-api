@@ -72,17 +72,20 @@ export default class CheckoutService {
       const result = [];
       for (const group of groups) {
         let total = BigInt(0);
+        let hasUnknownPrice = false;
         const lines = group.items.map(item => {
           const listing = byId.get(item.listingId);
           if (!listing || listing.pharmacy.id !== group.pharmacyId ||
               !listing.active || listing.quantity < item.quantity ||
-              listing.price === null || !/^\d{1,10}\.\d{2}$/.test(listing.price)) {
+              (listing.price !== null && !/^\d{1,10}\.\d{2}$/.test(listing.price))) {
             throw new AppError(409, 'Listing unavailable or insufficient stock');
           }
-          total += BigInt(listing.price.replace('.', '')) * BigInt(item.quantity);
+          if (listing.price === null) hasUnknownPrice = true;
+          else total += BigInt(listing.price.replace('.', '')) * BigInt(item.quantity);
           return { listing, quantity: item.quantity, price: listing.price };
         });
-        const checkoutTotal = (total / BigInt(100)).toString() + '.' + (total % BigInt(100)).toString().padStart(2, '0');
+        const knownSubtotal = (total / BigInt(100)).toString() + '.' + (total % BigInt(100)).toString().padStart(2, '0');
+        const checkoutTotal = hasUnknownPrice ? null : knownSubtotal;
         const order = await orderRepo.save(orderRepo.create({
           customer, pharmacy: { id: group.pharmacyId },
           checkoutTotal, state: OrderState.PENDING,
@@ -97,7 +100,7 @@ export default class CheckoutService {
           );
         }
         result.push({ id: order.id, number: order.number, date: order.date.toISOString(),
-          totalPrice: checkoutTotal, state: order.state, voidedAt: null, voidReason: null });
+          estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, totalPrice: checkoutTotal, state: order.state, voidedAt: null, voidReason: null });
       }
       await manager.query(
         'UPDATE "checkout_idempotency" SET "response" = $3::jsonb WHERE "userId" = $1 AND "key" = $2',
