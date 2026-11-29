@@ -2,11 +2,7 @@ import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { Order, OrderState } from '../models/Order';
 
-const nextState: Partial<Record<OrderState, OrderState>> = {
-  [OrderState.PENDING]: OrderState.PREPARING,
-  [OrderState.PREPARING]: OrderState.READY,
-  [OrderState.READY]: OrderState.DELIVERED,
-};
+import { canPharmacyTransition } from '../utils/order-transitions';
 
 export default class PharmacyOrdersService {
   private query(pharmacyId: string) {
@@ -41,8 +37,8 @@ export default class PharmacyOrdersService {
         .where('orders.id = :id AND orders.pharmacyId = :pharmacyId', { id, pharmacyId })
         .setLock('pessimistic_write').getOne();
       if (!order) throw new AppError(404, 'Order not found');
+      if (!canPharmacyTransition(order.state, state)) throw new AppError(409, 'Invalid order state transition');
       if (order.state !== state) {
-        if (nextState[order.state] !== state) throw new AppError(409, 'Invalid order state transition');
         await repository.update({ id }, { state });
       }
       return { id, state };
