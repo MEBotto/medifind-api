@@ -1,9 +1,10 @@
 import { PharmacyProduct } from '../../products/models/PharmacyProduct';
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn } from 'typeorm';
+import { Index, Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn } from 'typeorm';
 import { Order } from './Order';
 import { Product } from '../../products/models/Product';
 
 @Entity('order_items')
+@Index('IDX_order_items_listing', ['listing'])
 export class OrderItem {
   @PrimaryGeneratedColumn('uuid')
   id: string;
