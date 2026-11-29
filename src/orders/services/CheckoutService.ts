@@ -1,3 +1,4 @@
+import { User } from '@/users/models/User';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import AppDataSource from '@/data-source';
@@ -34,13 +35,28 @@ export default class CheckoutService {
         throw new AppError(409, 'Idempotency key already used for a different checkout');
       }
       if (record.response !== null) return record.response;
-      const customers = await manager.getRepository(Customer).find({
+      // Serialize profile provisioning for this account.
+      const user = await manager.getRepository(User).createQueryBuilder('account')
+        .leftJoinAndSelect('account.role', 'role')
+        .leftJoinAndSelect('account.person', 'person')
+        .where('account.id = :userId', { userId })
+        .setLock('pessimistic_write', undefined, ['account'])
+        .getOne();
+      if (!user || user.role?.code !== 'CUSTOMER') {
+        throw new AppError(403, 'Only customer accounts can checkout');
+      }
+      const customerRepo = manager.getRepository(Customer);
+      const customers = await customerRepo.find({
         where: { user: { id: userId } },
         take: 2,
       });
-      if (customers.length !== 1) {
-        throw new AppError(409, 'Checkout requires exactly one customer profile');
+      if (customers.length > 1) {
+        throw new AppError(409, 'Multiple customer profiles require administrator review');
       }
+      const customer = customers[0] ?? await customerRepo.save(customerRepo.create({
+        user: { id: userId },
+        ...(user.person ? { person: { id: user.person.id } } : {}),
+      }));
       const listingIds = groups.flatMap(group => group.items.map(item => item.listingId)).sort();
       const listings = await manager.getRepository(PharmacyProduct)
         .createQueryBuilder('listing')
@@ -55,7 +71,7 @@ export default class CheckoutService {
       const itemRepo = manager.getRepository(OrderItem);
       const result = [];
       for (const group of groups) {
-        let total = 0n;
+        let total = BigInt(0);
         const lines = group.items.map(item => {
           const listing = byId.get(item.listingId);
           if (!listing || listing.pharmacy.id !== group.pharmacyId ||
@@ -66,9 +82,9 @@ export default class CheckoutService {
           total += BigInt(listing.price.replace('.', '')) * BigInt(item.quantity);
           return { listing, quantity: item.quantity, price: listing.price };
         });
-        const checkoutTotal = (total / 100n).toString() + '.' + (total % 100n).toString().padStart(2, '0');
+        const checkoutTotal = (total / 10BigInt(0)).toString() + '.' + (total % 10BigInt(0)).toString().padStart(2, '0');
         const order = await orderRepo.save(orderRepo.create({
-          customer: customers[0], pharmacy: { id: group.pharmacyId },
+          customer, pharmacy: { id: group.pharmacyId },
           checkoutTotal, state: OrderState.PENDING,
         }));
         for (const line of lines) {
