@@ -1,3 +1,4 @@
+import { Pharmacy } from '../../pharmacies/models/Pharmacy';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
 import { Customer } from '../../customers/models/Customer';
 import { User } from '../../users/models/User';
@@ -25,6 +26,13 @@ export class Order {
   @ManyToOne(() => Customer, customer => customer.orders)
   @JoinColumn({ name: 'idCustomer' })
   customer: Customer;
+
+  @ManyToOne(() => Pharmacy, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'pharmacyId', foreignKeyConstraintName: 'FK_orders_pharmacy' })
+  pharmacy: Pharmacy | null;
+
+  @Column({ type: 'numeric', precision: 18, scale: 2, nullable: true })
+  checkoutTotal: string | null;
 
   @Column({ type: 'money', nullable: true })
   totalPrice: number;
