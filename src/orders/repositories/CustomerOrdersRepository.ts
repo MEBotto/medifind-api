@@ -10,7 +10,7 @@ export default class CustomerOrdersRepository {
       .leftJoin('orders.pharmacy', 'pharmacy')
       .where('owner.id = :userId', { userId })
       .select(['orders.id', 'orders.number', 'orders.date', 'orders.totalPrice',
-        'orders.checkoutTotal', 'orders.state', 'orders.voidedAt', 'orders.voidReason',
+        'orders.checkoutTotal', 'orders.estimatedKnownSubtotal', 'orders.hasUnknownPrice', 'orders.state', 'orders.voidedAt', 'orders.voidReason',
         'pharmacy.id', 'pharmacy.name', 'pharmacy.adress']);
   }
 
@@ -20,6 +20,8 @@ export default class CustomerOrdersRepository {
       number: order.number,
       date: order.date,
       estimatedTotal: order.checkoutTotal,
+      estimatedKnownSubtotal: order.estimatedKnownSubtotal,
+      hasUnknownPrice: order.hasUnknownPrice,
       totalPrice: order.pharmacy ? order.checkoutTotal : order.totalPrice,
       state: order.state,
       voidedAt: order.voidedAt,
