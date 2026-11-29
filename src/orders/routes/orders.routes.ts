@@ -4,7 +4,11 @@ import { authenticateJWT, AuthRequest } from '@/middleware/auth.middleware';
 import { sendError, sendSuccess } from '@/utils/api.utils';
 import CustomerOrdersRepository from '../repositories/CustomerOrdersRepository';
 
+import CheckoutController from '../controllers/CheckoutController';
+import CheckoutService from '../services/CheckoutService';
+
 const router = Router();
+const checkoutController = new CheckoutController(new CheckoutService());
 const repository = new CustomerOrdersRepository();
 const pagination = z.object({
   page: z.coerce.number().int().min(1).max(100000).default(1),
@@ -12,6 +16,7 @@ const pagination = z.object({
 });
 
 router.use(authenticateJWT);
+router.post('/checkout', checkoutController.checkout);
 
 router.get('/me', async (req: AuthRequest, res, next) => {
   try {
