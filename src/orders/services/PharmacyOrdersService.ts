@@ -12,7 +12,7 @@ export default class PharmacyOrdersService {
   private query(pharmacyId: string) {
     return AppDataSource.getRepository(Order).createQueryBuilder('orders')
       .where('orders.pharmacyId = :pharmacyId', { pharmacyId })
-      .select(['orders.id', 'orders.number', 'orders.date', 'orders.checkoutTotal',
+      .select(['orders.id', 'orders.number', 'orders.date', 'orders.checkoutTotal', 'orders.estimatedKnownSubtotal', 'orders.hasUnknownPrice',
         'orders.state', 'orders.voidedAt', 'orders.voidReason']);
   }
 
@@ -21,7 +21,7 @@ export default class PharmacyOrdersService {
     if (state) query.andWhere('orders.state = :state', { state });
     const [orders, total] = await query.orderBy('orders.date', 'DESC')
       .addOrderBy('orders.id', 'ASC').skip((page - 1) * limit).take(limit).getManyAndCount();
-    return { orders, total, page, limit };
+    return { orders: orders.map(order => ({ ...order, estimatedTotal: order.checkoutTotal })), total, page, limit };
   }
 
   async detail(pharmacyId: string, id: string) {
@@ -31,7 +31,7 @@ export default class PharmacyOrdersService {
       .addSelect(['item.id', 'item.amount', 'item.unitPrice', 'item.productName', 'listing.id'])
       .getOne();
     if (!order) throw new AppError(404, 'Order not found');
-    return order;
+    return { ...order, estimatedTotal: order.checkoutTotal, items: order.items.map(item => ({ ...item, estimatedUnitPrice: item.unitPrice })) };
   }
 
   async transition(pharmacyId: string, id: string, state: OrderState) {
