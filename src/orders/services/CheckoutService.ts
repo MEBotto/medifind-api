@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { Customer } from '@/customers/models/Customer';
@@ -7,11 +9,31 @@ import { Order, OrderState } from '../models/Order';
 import { OrderItem } from '../models/OrderItem';
 
 export default class CheckoutService {
-  async checkout(userId: string, input: CheckoutDTO) {
+  async checkout(userId: string, input: CheckoutDTO, idempotencyKey: string) {
     const parsed = CheckoutSchema.safeParse(input);
     if (!parsed.success) throw new AppError(400, 'Invalid checkout');
+    const key = z.string().uuid().safeParse(idempotencyKey);
+    if (!key.success) throw new AppError(400, 'Invalid Idempotency-Key');
+    const normalizedKey = key.data.toLowerCase();
     const groups = parsed.data;
-    return AppDataSource.transaction(async manager => {
+    const canonical = groups.map(group => ({
+      pharmacyId: group.pharmacyId,
+      items: [...group.items].sort((a, b) => a.listingId.localeCompare(b.listingId)),
+    })).sort((a, b) => a.pharmacyId.localeCompare(b.pharmacyId));
+    const hash = createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+    return AppDataSource.transaction('READ COMMITTED', async manager => {
+      await manager.query(
+        'INSERT INTO "checkout_idempotency" ("userId", "key", "requestHash") VALUES ($1, $2, $3) ON CONFLICT ("userId", "key") DO NOTHING',
+        [userId, normalizedKey, hash],
+      );
+      const [record] = await manager.query(
+        'SELECT "requestHash", "response" FROM "checkout_idempotency" WHERE "userId" = $1 AND "key" = $2 FOR UPDATE',
+        [userId, normalizedKey],
+      );
+      if (!record || record.requestHash !== hash) {
+        throw new AppError(409, 'Idempotency key already used for a different checkout');
+      }
+      if (record.response !== null) return record.response;
       const customers = await manager.getRepository(Customer).find({
         where: { user: { id: userId } },
         take: 2,
@@ -58,9 +80,13 @@ export default class CheckoutService {
             { id: line.listing.id }, 'quantity', line.quantity,
           );
         }
-        result.push({ id: order.id, number: order.number, date: order.date,
+        result.push({ id: order.id, number: order.number, date: order.date.toISOString(),
           totalPrice: checkoutTotal, state: order.state, voidedAt: null, voidReason: null });
       }
+      await manager.query(
+        'UPDATE "checkout_idempotency" SET "response" = $3::jsonb WHERE "userId" = $1 AND "key" = $2',
+        [userId, normalizedKey, JSON.stringify(result)],
+      );
       return result;
     });
   }
