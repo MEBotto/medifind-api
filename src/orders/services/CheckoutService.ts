@@ -40,7 +40,7 @@ export default class CheckoutService {
         .leftJoinAndSelect('account.role', 'role')
         .leftJoinAndSelect('account.person', 'person')
         .where('account.id = :userId', { userId })
-        .setLock('pessimistic_write', undefined, ['account'])
+        .setLock('for_no_key_update', undefined, ['account'])
         .getOne();
       if (!user || user.role?.code !== 'CUSTOMER') {
         throw new AppError(403, 'Only customer accounts can checkout');
@@ -82,7 +82,7 @@ export default class CheckoutService {
           total += BigInt(listing.price.replace('.', '')) * BigInt(item.quantity);
           return { listing, quantity: item.quantity, price: listing.price };
         });
-        const checkoutTotal = (total / 10BigInt(0)).toString() + '.' + (total % 10BigInt(0)).toString().padStart(2, '0');
+        const checkoutTotal = (total / BigInt(100)).toString() + '.' + (total % BigInt(100)).toString().padStart(2, '0');
         const order = await orderRepo.save(orderRepo.create({
           customer, pharmacy: { id: group.pharmacyId },
           checkoutTotal, state: OrderState.PENDING,
