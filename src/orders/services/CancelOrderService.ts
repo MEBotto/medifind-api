@@ -9,6 +9,7 @@ export default class CancelOrderService {
     return AppDataSource.transaction(async manager => {
       const orders = manager.getRepository(Order);
       const order = await orders.createQueryBuilder('orders')
+        .leftJoinAndSelect('orders.pharmacy', 'pharmacy')
         .innerJoin('orders.customer', 'customer')
         .innerJoin('customer.user', 'owner')
         .where('orders.id = :orderId AND owner.id = :userId', { orderId, userId })
@@ -18,7 +19,7 @@ export default class CancelOrderService {
       if (order.state === OrderState.CANCELLED) {
         return { id: order.id, state: order.state, voidedAt: order.voidedAt, voidReason: order.voidReason };
       }
-      if (order.state !== OrderState.PENDING || order.checkoutTotal === null) {
+      if (order.state !== OrderState.PENDING || !order.pharmacy) {
         throw new AppError(409, 'Order cannot be cancelled automatically');
       }
       const items = await manager.getRepository(OrderItem).find({
