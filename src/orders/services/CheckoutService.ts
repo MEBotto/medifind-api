@@ -8,6 +8,7 @@ import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { CheckoutSchema, CheckoutDTO } from '../dtos/checkout.dto';
 import { Order, OrderState } from '../models/Order';
 import { OrderItem } from '../models/OrderItem';
+import { calculateReservationEstimate } from '../utils/reservation-estimates';
 
 export default class CheckoutService {
   async checkout(userId: string, input: CheckoutDTO, idempotencyKey: string) {
@@ -71,8 +72,6 @@ export default class CheckoutService {
       const itemRepo = manager.getRepository(OrderItem);
       const result = [];
       for (const group of groups) {
-        let total = BigInt(0);
-        let hasUnknownPrice = false;
         const lines = group.items.map(item => {
           const listing = byId.get(item.listingId);
           if (!listing || listing.pharmacy.id !== group.pharmacyId ||
@@ -80,12 +79,9 @@ export default class CheckoutService {
               (listing.price !== null && !/^\d{1,10}\.\d{2}$/.test(listing.price))) {
             throw new AppError(409, 'Listing unavailable or insufficient stock');
           }
-          if (listing.price === null) hasUnknownPrice = true;
-          else total += BigInt(listing.price.replace('.', '')) * BigInt(item.quantity);
           return { listing, quantity: item.quantity, price: listing.price };
         });
-        const knownSubtotal = (total / BigInt(100)).toString() + '.' + (total % BigInt(100)).toString().padStart(2, '0');
-        const checkoutTotal = hasUnknownPrice ? null : knownSubtotal;
+        const { estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice } = calculateReservationEstimate(lines);
         const order = await orderRepo.save(orderRepo.create({
           customer, pharmacy: { id: group.pharmacyId },
           checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, state: OrderState.PENDING,
