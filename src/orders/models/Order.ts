@@ -1,5 +1,5 @@
 import { Pharmacy } from '../../pharmacies/models/Pharmacy';
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
+import { Index, Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
 import { Customer } from '../../customers/models/Customer';
 import { User } from '../../users/models/User';
 import { OrderItem } from './OrderItem';
@@ -13,6 +13,7 @@ export enum OrderState {
 }
 
 @Entity('orders')
+@Index('IDX_orders_pharmacy', ['pharmacy'])
 export class Order {
   @PrimaryGeneratedColumn('uuid')
   id: string;
