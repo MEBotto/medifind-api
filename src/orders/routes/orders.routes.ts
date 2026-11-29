@@ -7,6 +7,9 @@ import CustomerOrdersRepository from '../repositories/CustomerOrdersRepository';
 import CheckoutController from '../controllers/CheckoutController';
 import CheckoutService from '../services/CheckoutService';
 
+import CancelOrderService from '../services/CancelOrderService';
+
+const cancellation = new CancelOrderService();
 const router = Router();
 const checkoutController = new CheckoutController(new CheckoutService());
 const repository = new CustomerOrdersRepository();
@@ -37,6 +40,17 @@ router.get('/me/:id', async (req: AuthRequest, res, next) => {
     const order = await repository.findById(req.user.id, parsed.data);
     if (!order) { sendError(res, 'Order not found', 404); return; }
     sendSuccess(res, order);
+  } catch (error) { next(error); }
+});
+
+router.post('/me/:id/cancel', async (req: AuthRequest, res, next) => {
+  try {
+    if (!req.user) { sendError(res, 'Authentication required', 401); return; }
+    const id = z.string().uuid().safeParse(req.params.id);
+    const body = z.object({ reason: z.string().trim().min(1).max(500) }).strict().safeParse(req.body);
+    if (!id.success || !body.success) { sendError(res, 'Invalid cancellation', 400); return; }
+    const result = await cancellation.cancel(req.user.id, id.data, body.data.reason);
+    sendSuccess(res, result);
   } catch (error) { next(error); }
 });
 
