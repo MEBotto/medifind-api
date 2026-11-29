@@ -1,3 +1,4 @@
+import { getEffectivePermissions } from '@/roles/services/EffectivePermissionsService';
 import { getJwtSecret } from '@/utils/jwt-secret';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
@@ -54,3 +55,15 @@ export const requirePharmacyAccess = (req: AuthRequest, _res: Response, next: Ne
   }
   next();
 };
+
+export const requirePermission = (...codes: string[]) =>
+  async (req: AuthRequest, _res: Response, next: NextFunction): Promise<void> => {
+    if (!req.user) { next(new AppError(401, 'Authentication required')); return; }
+    try {
+      const permissions = await getEffectivePermissions(req.user.id);
+      if (!codes.every(code => permissions.includes(code))) {
+        next(new AppError(403, 'Insufficient permissions')); return;
+      }
+      next();
+    } catch (error) { next(error); }
+  };
