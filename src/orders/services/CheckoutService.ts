@@ -88,7 +88,7 @@ export default class CheckoutService {
         const checkoutTotal = hasUnknownPrice ? null : knownSubtotal;
         const order = await orderRepo.save(orderRepo.create({
           customer, pharmacy: { id: group.pharmacyId },
-          checkoutTotal, state: OrderState.PENDING,
+          checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, state: OrderState.PENDING,
         }));
         for (const line of lines) {
           await itemRepo.save(itemRepo.create({
