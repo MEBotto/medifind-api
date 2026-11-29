@@ -95,6 +95,25 @@ suite('Reservations (isolated PostgreSQL)', () => {
     expect(await stock()).toBe(10);
   });
 
+  it('rolls back all reservations when a second pharmacy has insufficient stock', async () => {
+    const pharmacies = AppDataSource.getRepository(Pharmacy);
+    const inventory = AppDataSource.getRepository(PharmacyProduct);
+    const second = await pharmacies.save({ name: 'Rollback test', adress: 'Test only' });
+    const secondListing = await inventory.save({ pharmacy: second, product, price: '12.50', active: true, quantity: 1 });
+    try {
+      const before = await AppDataSource.getRepository(Order).count();
+      await expect(checkout.checkout(user.id, [...input(2), {
+        pharmacyId: second.id, items: [{ listingId: secondListing.id, quantity: 2 }],
+      }], randomUUID())).rejects.toThrow();
+      expect(await stock()).toBe(10);
+      expect(await AppDataSource.getRepository(Order).count()).toBe(before);
+      expect((await inventory.findOneByOrFail({ id: secondListing.id })).quantity).toBe(1);
+    } finally {
+      await inventory.delete(secondListing.id);
+      await pharmacies.delete(second.id);
+    }
+  });
+
   it('prevents concurrent reservations from overselling stock', async () => {
     const results = await Promise.allSettled([
       checkout.checkout(user.id, input(7), randomUUID()),
