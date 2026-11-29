@@ -3,6 +3,7 @@ import { AppError } from '@/middleware/error.middleware';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { Order, OrderState } from '../models/Order';
 import { OrderItem } from '../models/OrderItem';
+import { canCustomerCancel } from '../utils/order-transitions';
 
 export default class CancelOrderService {
   async cancel(userId: string, orderId: string, reason: string) {
@@ -19,7 +20,7 @@ export default class CancelOrderService {
       if (order.state === OrderState.CANCELLED) {
         return { id: order.id, state: order.state, voidedAt: order.voidedAt, voidReason: order.voidReason };
       }
-      if (order.state !== OrderState.PENDING || !order.pharmacy) {
+      if (!canCustomerCancel(order.state) || !order.pharmacy) {
         throw new AppError(409, 'Order cannot be cancelled automatically');
       }
       const items = await manager.getRepository(OrderItem).find({
