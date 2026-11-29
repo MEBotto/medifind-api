@@ -34,6 +34,12 @@ export class Order {
   @Column({ type: 'numeric', precision: 18, scale: 2, nullable: true })
   checkoutTotal: string | null;
 
+  @Column({ type: 'numeric', precision: 18, scale: 2, nullable: true })
+  estimatedKnownSubtotal: string | null;
+
+  @Column({ type: 'boolean', nullable: true })
+  hasUnknownPrice: boolean | null;
+
   @Column({ type: 'money', nullable: true })
   totalPrice: number;
 
