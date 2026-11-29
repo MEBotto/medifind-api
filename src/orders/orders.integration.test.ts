@@ -1,4 +1,8 @@
 import 'reflect-metadata';
+import request from 'supertest';
+import jwt from 'jsonwebtoken';
+import app from '@/app';
+import { getJwtSecret } from '@/utils/jwt-secret';
 import { randomUUID } from 'node:crypto';
 import AppDataSource from '@/data-source';
 import { Role } from '@/roles/models/Role';
@@ -77,6 +81,13 @@ suite('Reservations (isolated PostgreSQL)', () => {
       if (createdRole) await AppDataSource.getRepository(Role).delete(role.id);
       if (createdTable) await AppDataSource.query('DROP TABLE "checkout_idempotency"');
     } finally { await AppDataSource.destroy(); }
+  });
+
+  it('rejects unauthenticated and cross-pharmacy HTTP requests', async () => {
+    const token = jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '5m' });
+    expect((await request(app).get('/api/orders/me')).status).toBe(401);
+    expect((await request(app).get('/api/orders/pharmacy/' + pharmacy.id)
+      .set('Authorization', 'Bearer ' + token)).status).toBe(403);
   });
 
   it('reserves unpriced medication, protects ownership and restores stock only once', async () => {
