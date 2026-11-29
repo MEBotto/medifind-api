@@ -1,0 +1,140 @@
+import 'reflect-metadata';
+import request from 'supertest';
+import jwt from 'jsonwebtoken';
+import app from '@/app';
+import { getJwtSecret } from '@/utils/jwt-secret';
+import { randomUUID } from 'node:crypto';
+import AppDataSource from '@/data-source';
+import { Role } from '@/roles/models/Role';
+import { User } from '@/users/models/User';
+import { Pharmacy } from '@/pharmacies/models/Pharmacy';
+import { CatalogProduct } from '@/products/models/CatalogProduct';
+import { PharmacyProduct } from '@/products/models/PharmacyProduct';
+import { Customer } from '@/customers/models/Customer';
+import { Order } from './models/Order';
+import { OrderItem } from './models/OrderItem';
+import CheckoutService from './services/CheckoutService';
+import CancelOrderService from './services/CancelOrderService';
+import CustomerOrdersRepository from './repositories/CustomerOrdersRepository';
+import PharmacyOrdersService from './services/PharmacyOrdersService';
+import { CheckoutIdempotency1796000000001 } from '@/migrations/1796000000001-CheckoutIdempotency';
+
+const suite = process.env.RUN_DB_INTEGRATION === 'true' ? describe : describe.skip;
+suite('Reservations (isolated PostgreSQL)', () => {
+  const checkout = new CheckoutService();
+  const cancellation = new CancelOrderService();
+  let user: User, other: User, pharmacy: Pharmacy, listing: PharmacyProduct, product: CatalogProduct;
+  let role: Role;
+  let createdRole = false;
+  let createdTable = false;
+  const input = (quantity: number) => [{ pharmacyId: pharmacy.id, items: [{ listingId: listing.id, quantity }] }];
+  const stock = async () => (await AppDataSource.getRepository(PharmacyProduct).findOneByOrFail({ id: listing.id })).quantity;
+
+  beforeAll(async () => {
+    if (process.env.NODE_ENV !== 'test' || process.env.DB_INTEGRATION_ISOLATED !== 'true') throw new Error('Requires isolated test database');
+    await AppDataSource.initialize();
+    const runner = AppDataSource.createQueryRunner();
+    try {
+      if (!(await runner.hasTable('checkout_idempotency'))) {
+        await new CheckoutIdempotency1796000000001().up(runner);
+        createdTable = true;
+      }
+    } finally { await runner.release(); }
+    const roles = AppDataSource.getRepository(Role);
+    const existing = await roles.findOneBy({ code: 'CUSTOMER' });
+    role = existing ?? await roles.save({ code: 'CUSTOMER' });
+    createdRole = !existing;
+    const users = AppDataSource.getRepository(User);
+    const makeUser = () => {
+      const id = randomUUID();
+      return users.save({ username: id, email: id + '@example.test', password: 'test-only', role });
+    };
+    user = await makeUser();
+    other = await makeUser();
+    pharmacy = await AppDataSource.getRepository(Pharmacy).save({ name: 'Reservation test', adress: 'Test only' });
+    product = await AppDataSource.getRepository(CatalogProduct).save({ name: 'Test medicine' });
+    listing = await AppDataSource.getRepository(PharmacyProduct).save({ pharmacy, product, price: null, active: true, quantity: 10 });
+  });
+
+  afterAll(async () => {
+    if (!AppDataSource.isInitialized) return;
+    try {
+      if (user && other) {
+        const ids = [user.id, other.id];
+        for (const id of ids) {
+          const customers = await AppDataSource.getRepository(Customer).find({ where: { user: { id } } });
+          for (const customer of customers) {
+            const orders = await AppDataSource.getRepository(Order).find({ where: { customer: { id: customer.id } } });
+            for (const order of orders) {
+              await AppDataSource.getRepository(OrderItem).delete({ order: { id: order.id } });
+              await AppDataSource.getRepository(Order).delete(order.id);
+            }
+            await AppDataSource.getRepository(Customer).delete(customer.id);
+          }
+          await AppDataSource.query('DELETE FROM "checkout_idempotency" WHERE "userId" = $1', [id]);
+        }
+        await AppDataSource.getRepository(User).delete(ids);
+      }
+      if (listing) await AppDataSource.getRepository(PharmacyProduct).delete(listing.id);
+      if (product) await AppDataSource.getRepository(CatalogProduct).delete(product.id);
+      if (pharmacy) await AppDataSource.getRepository(Pharmacy).delete(pharmacy.id);
+      if (createdRole) await AppDataSource.getRepository(Role).delete(role.id);
+      if (createdTable) await AppDataSource.query('DROP TABLE "checkout_idempotency"');
+    } finally { await AppDataSource.destroy(); }
+  });
+
+  it('rejects unauthenticated and cross-pharmacy HTTP requests', async () => {
+    const token = jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '5m' });
+    expect((await request(app).get('/api/orders/me')).status).toBe(401);
+    expect((await request(app).get('/api/orders/pharmacy/' + pharmacy.id)
+      .set('Authorization', 'Bearer ' + token)).status).toBe(403);
+  });
+
+  it('reserves unpriced medication, protects ownership and restores stock only once', async () => {
+    const key = randomUUID();
+    const result = await checkout.checkout(user.id, input(3), key);
+    expect(result[0]).toMatchObject({ estimatedTotal: null, hasUnknownPrice: true });
+    expect(await stock()).toBe(7);
+    expect(await checkout.checkout(user.id, input(3), key)).toEqual(result);
+    expect(await stock()).toBe(7);
+    await expect(checkout.checkout(user.id, input(2), key)).rejects.toThrow();
+    const id = result[0].id;
+    expect(await new CustomerOrdersRepository().findById(other.id, id)).toBeNull();
+    await expect(new PharmacyOrdersService().detail(randomUUID(), id)).rejects.toThrow();
+    await expect(cancellation.cancel(other.id, id, 'Not mine')).rejects.toThrow();
+    await Promise.all([cancellation.cancel(user.id, id, 'Test'), cancellation.cancel(user.id, id, 'Retry')]);
+    expect(await stock()).toBe(10);
+  });
+
+  it('rolls back all reservations when a second pharmacy has insufficient stock', async () => {
+    const pharmacies = AppDataSource.getRepository(Pharmacy);
+    const inventory = AppDataSource.getRepository(PharmacyProduct);
+    const second = await pharmacies.save({ name: 'Rollback test', adress: 'Test only' });
+    const secondListing = await inventory.save({ pharmacy: second, product, price: '12.50', active: true, quantity: 1 });
+    try {
+      const before = await AppDataSource.getRepository(Order).count();
+      await expect(checkout.checkout(user.id, [...input(2), {
+        pharmacyId: second.id, items: [{ listingId: secondListing.id, quantity: 2 }],
+      }], randomUUID())).rejects.toThrow();
+      expect(await stock()).toBe(10);
+      expect(await AppDataSource.getRepository(Order).count()).toBe(before);
+      expect((await inventory.findOneByOrFail({ id: secondListing.id })).quantity).toBe(1);
+    } finally {
+      await inventory.delete(secondListing.id);
+      await pharmacies.delete(second.id);
+    }
+  });
+
+  it('prevents concurrent reservations from overselling stock', async () => {
+    const results = await Promise.allSettled([
+      checkout.checkout(user.id, input(7), randomUUID()),
+      checkout.checkout(other.id, input(7), randomUUID()),
+    ]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(await stock()).toBe(3);
+    const winner = results[0].status === 'fulfilled' ? results[0] : results[1];
+    if (winner.status !== 'fulfilled') throw new Error('No successful reservation');
+    await cancellation.cancel(results[0].status === 'fulfilled' ? user.id : other.id, winner.value[0].id, 'Cleanup');
+    expect(await stock()).toBe(10);
+  });
+});

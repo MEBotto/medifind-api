@@ -1,0 +1,58 @@
+import AppDataSource from '@/data-source';
+import { AppError } from '@/middleware/error.middleware';
+import { PharmacyProduct } from '@/products/models/PharmacyProduct';
+import { Order, OrderState } from '../models/Order';
+import { OrderItem } from '../models/OrderItem';
+import { canCustomerCancel } from '../utils/order-transitions';
+
+export default class CancelOrderService {
+  async cancel(userId: string, orderId: string, reason: string) {
+    return AppDataSource.transaction(async manager => {
+      const orders = manager.getRepository(Order);
+      const order = await orders.createQueryBuilder('orders')
+        .leftJoinAndSelect('orders.pharmacy', 'pharmacy')
+        .innerJoin('orders.customer', 'customer')
+        .innerJoin('customer.user', 'owner')
+        .where('orders.id = :orderId AND owner.id = :userId', { orderId, userId })
+        .setLock('pessimistic_write', undefined, ['orders'])
+        .getOne();
+      if (!order) throw new AppError(404, 'Order not found');
+      if (order.state === OrderState.CANCELLED) {
+        return { id: order.id, state: order.state, voidedAt: order.voidedAt, voidReason: order.voidReason };
+      }
+      if (!canCustomerCancel(order.state) || !order.pharmacy) {
+        throw new AppError(409, 'Order cannot be cancelled automatically');
+      }
+      const items = await manager.getRepository(OrderItem).find({
+        where: { order: { id: orderId } },
+        relations: { listing: true },
+      });
+      if (!items.length) throw new AppError(409, 'Order has no inventory records');
+      const quantities = new Map<string, number>();
+      for (const item of items) {
+        if (!item.listing || !Number.isSafeInteger(item.amount) || item.amount <= 0) {
+          throw new AppError(409, 'Order inventory records are incomplete');
+        }
+        quantities.set(item.listing.id, (quantities.get(item.listing.id) ?? 0) + item.amount);
+      }
+      const inventory = manager.getRepository(PharmacyProduct);
+      const ids = [...quantities.keys()].sort();
+      const listings = await inventory.createQueryBuilder('listing')
+        .where('listing.id IN (:...ids)', { ids })
+        .orderBy('listing.id', 'ASC')
+        .setLock('pessimistic_write')
+        .getMany();
+      if (listings.length !== ids.length) throw new AppError(409, 'Inventory records unavailable');
+      for (const id of ids) {
+        await inventory.increment({ id }, 'quantity', quantities.get(id)!);
+      }
+      order.state = OrderState.CANCELLED;
+      order.voidedAt = new Date();
+      order.voidReason = reason;
+      await orders.save(order);
+      await orders.createQueryBuilder().update(Order)
+        .set({ voidedByUser: { id: userId } }).where('id = :orderId', { orderId }).execute();
+      return { id: order.id, state: order.state, voidedAt: order.voidedAt, voidReason: order.voidReason };
+    });
+  }
+}

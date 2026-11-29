@@ -1,0 +1,108 @@
+import { User } from '@/users/models/User';
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import AppDataSource from '@/data-source';
+import { AppError } from '@/middleware/error.middleware';
+import { Customer } from '@/customers/models/Customer';
+import { PharmacyProduct } from '@/products/models/PharmacyProduct';
+import { CheckoutSchema, CheckoutDTO } from '../dtos/checkout.dto';
+import { Order, OrderState } from '../models/Order';
+import { OrderItem } from '../models/OrderItem';
+import { calculateReservationEstimate } from '../utils/reservation-estimates';
+
+export default class CheckoutService {
+  async checkout(userId: string, input: CheckoutDTO, idempotencyKey: string) {
+    const parsed = CheckoutSchema.safeParse(input);
+    if (!parsed.success) throw new AppError(400, 'Invalid checkout');
+    const key = z.string().uuid().safeParse(idempotencyKey);
+    if (!key.success) throw new AppError(400, 'Invalid Idempotency-Key');
+    const normalizedKey = key.data.toLowerCase();
+    const groups = parsed.data;
+    const canonical = groups.map(group => ({
+      pharmacyId: group.pharmacyId,
+      items: [...group.items].sort((a, b) => a.listingId.localeCompare(b.listingId)),
+    })).sort((a, b) => a.pharmacyId.localeCompare(b.pharmacyId));
+    const hash = createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+    return AppDataSource.transaction('READ COMMITTED', async manager => {
+      await manager.query(
+        'INSERT INTO "checkout_idempotency" ("userId", "key", "requestHash") VALUES ($1, $2, $3) ON CONFLICT ("userId", "key") DO NOTHING',
+        [userId, normalizedKey, hash],
+      );
+      const [record] = await manager.query(
+        'SELECT "requestHash", "response" FROM "checkout_idempotency" WHERE "userId" = $1 AND "key" = $2 FOR UPDATE',
+        [userId, normalizedKey],
+      );
+      if (!record || record.requestHash !== hash) {
+        throw new AppError(409, 'Idempotency key already used for a different checkout');
+      }
+      if (record.response !== null) return record.response;
+      // Serialize profile provisioning for this account.
+      const user = await manager.getRepository(User).createQueryBuilder('account')
+        .leftJoinAndSelect('account.role', 'role')
+        .leftJoinAndSelect('account.person', 'person')
+        .where('account.id = :userId', { userId })
+        .setLock('for_no_key_update', undefined, ['account'])
+        .getOne();
+      if (!user || user.role?.code !== 'CUSTOMER') {
+        throw new AppError(403, 'Only customer accounts can checkout');
+      }
+      const customerRepo = manager.getRepository(Customer);
+      const customers = await customerRepo.find({
+        where: { user: { id: userId } },
+        take: 2,
+      });
+      if (customers.length > 1) {
+        throw new AppError(409, 'Multiple customer profiles require administrator review');
+      }
+      const customer = customers[0] ?? await customerRepo.save(customerRepo.create({
+        user: { id: userId },
+        ...(user.person ? { person: { id: user.person.id } } : {}),
+      }));
+      const listingIds = groups.flatMap(group => group.items.map(item => item.listingId)).sort();
+      const listings = await manager.getRepository(PharmacyProduct)
+        .createQueryBuilder('listing')
+        .innerJoinAndSelect('listing.product', 'product')
+        .innerJoinAndSelect('listing.pharmacy', 'pharmacy')
+        .where('listing.id IN (:...listingIds)', { listingIds })
+        .orderBy('listing.id', 'ASC')
+        .setLock('pessimistic_write', undefined, ['listing'])
+        .getMany();
+      const byId = new Map(listings.map(listing => [listing.id, listing]));
+      const orderRepo = manager.getRepository(Order);
+      const itemRepo = manager.getRepository(OrderItem);
+      const result = [];
+      for (const group of groups) {
+        const lines = group.items.map(item => {
+          const listing = byId.get(item.listingId);
+          if (!listing || listing.pharmacy.id !== group.pharmacyId ||
+              !listing.active || listing.quantity < item.quantity ||
+              (listing.price !== null && !/^\d{1,10}\.\d{2}$/.test(listing.price))) {
+            throw new AppError(409, 'Listing unavailable or insufficient stock');
+          }
+          return { listing, quantity: item.quantity, price: listing.price };
+        });
+        const { estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice } = calculateReservationEstimate(lines);
+        const order = await orderRepo.save(orderRepo.create({
+          customer, pharmacy: { id: group.pharmacyId },
+          checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, state: OrderState.PENDING,
+        }));
+        for (const line of lines) {
+          await itemRepo.save(itemRepo.create({
+            order, listing: { id: line.listing.id }, amount: line.quantity,
+            unitPrice: line.price, productName: line.listing.product.name,
+          }));
+          await manager.getRepository(PharmacyProduct).decrement(
+            { id: line.listing.id }, 'quantity', line.quantity,
+          );
+        }
+        result.push({ id: order.id, number: order.number, date: order.date.toISOString(),
+          estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, totalPrice: checkoutTotal, state: order.state, voidedAt: null, voidReason: null });
+      }
+      await manager.query(
+        'UPDATE "checkout_idempotency" SET "response" = $3::jsonb WHERE "userId" = $1 AND "key" = $2',
+        [userId, normalizedKey, JSON.stringify(result)],
+      );
+      return result;
+    });
+  }
+}

@@ -1,21 +1,97 @@
 import { Router } from 'express';
-import OrdersController from '../controllers/OrdersController';
-import OrdersRepository from '../repositories/OrdersRepository';
-import OrdersService from '../services/OrdersService';
-import { validate } from '@/middleware/validation.middleware';
-import { authenticateJWT } from '@/middleware/auth.middleware';
-import { CreateOrderSchema, UpdateOrderSchema } from '../dtos/order.dto';
+import { z } from 'zod';
+import { authenticateJWT, AuthRequest, requirePharmacyAccess } from '@/middleware/auth.middleware';
+import { sendError, sendSuccess } from '@/utils/api.utils';
+import CustomerOrdersRepository from '../repositories/CustomerOrdersRepository';
 
+import CheckoutController from '../controllers/CheckoutController';
+import CheckoutService from '../services/CheckoutService';
+
+import CancelOrderService from '../services/CancelOrderService';
+
+import PharmacyOrdersService from '../services/PharmacyOrdersService';
+import { OrderState } from '../models/Order';
+
+const pharmacyOrders = new PharmacyOrdersService();
+const cancellation = new CancelOrderService();
 const router = Router();
+const checkoutController = new CheckoutController(new CheckoutService());
+const repository = new CustomerOrdersRepository();
+const pagination = z.object({
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
 
-const repository = new OrdersRepository();
-const service = new OrdersService(repository);
-const controller = new OrdersController(service);
+router.use(authenticateJWT);
+router.post('/checkout', checkoutController.checkout);
 
-router.post('/', authenticateJWT, validate(CreateOrderSchema), controller.create);
-router.get('/', authenticateJWT, controller.getAll);
-router.get('/:id', authenticateJWT, controller.getById);
-router.put('/:id', authenticateJWT, validate(UpdateOrderSchema), controller.update);
-router.delete('/:id', authenticateJWT, controller.delete);
+router.get('/me', async (req: AuthRequest, res, next) => {
+  try {
+    if (!req.user) { sendError(res, 'Authentication required', 401); return; }
+    const parsed = pagination.safeParse(req.query);
+    if (!parsed.success) { sendError(res, 'Invalid pagination', 400); return; }
+    const { page, limit } = parsed.data;
+    const [orders, total] = await repository.findAll(req.user.id, page, limit);
+    sendSuccess(res, { orders, total, page, limit });
+  } catch (error) { next(error); }
+});
+
+router.get('/me/:id', async (req: AuthRequest, res, next) => {
+  try {
+    if (!req.user) { sendError(res, 'Authentication required', 401); return; }
+    const parsed = z.string().uuid().safeParse(req.params.id);
+    if (!parsed.success) { sendError(res, 'Invalid order ID', 400); return; }
+    const order = await repository.findById(req.user.id, parsed.data);
+    if (!order) { sendError(res, 'Order not found', 404); return; }
+    sendSuccess(res, order);
+  } catch (error) { next(error); }
+});
+
+router.post('/me/:id/cancel', async (req: AuthRequest, res, next) => {
+  try {
+    if (!req.user) { sendError(res, 'Authentication required', 401); return; }
+    const id = z.string().uuid().safeParse(req.params.id);
+    const body = z.object({ reason: z.string().trim().min(1).max(500) }).strict().safeParse(req.body);
+    if (!id.success || !body.success) { sendError(res, 'Invalid cancellation', 400); return; }
+    const result = await cancellation.cancel(req.user.id, id.data, body.data.reason);
+    sendSuccess(res, result);
+  } catch (error) { next(error); }
+});
+
+const pharmacyParams = z.object({ pharmacyId: z.string().uuid() });
+const pharmacyOrderParams = pharmacyParams.extend({ id: z.string().uuid() });
+const pharmacyPagination = pagination.extend({ state: z.nativeEnum(OrderState).optional() });
+
+router.get('/pharmacy/:pharmacyId', requirePharmacyAccess, async (req, res, next) => {
+  try {
+    const params = pharmacyParams.safeParse(req.params);
+    const query = pharmacyPagination.safeParse(req.query);
+    if (!params.success || !query.success) { sendError(res, 'Invalid order filters', 400); return; }
+    const { page, limit, state } = query.data;
+    sendSuccess(res, await pharmacyOrders.list(params.data.pharmacyId, page, limit, state));
+  } catch (error) { next(error); }
+});
+
+router.get('/pharmacy/:pharmacyId/:id', requirePharmacyAccess, async (req, res, next) => {
+  try {
+    const params = pharmacyOrderParams.safeParse(req.params);
+    if (!params.success) { sendError(res, 'Invalid order ID', 400); return; }
+    sendSuccess(res, await pharmacyOrders.detail(params.data.pharmacyId, params.data.id));
+  } catch (error) { next(error); }
+});
+
+router.patch('/pharmacy/:pharmacyId/:id/state', requirePharmacyAccess, async (req, res, next) => {
+  try {
+    const params = pharmacyOrderParams.safeParse(req.params);
+    const body = z.object({ state: z.enum(['preparing', 'ready', 'delivered']) }).strict().safeParse(req.body);
+    if (!params.success || !body.success) { sendError(res, 'Invalid order transition', 400); return; }
+    sendSuccess(res, await pharmacyOrders.transition(params.data.pharmacyId, params.data.id, body.data.state as OrderState));
+  } catch (error) { next(error); }
+});
+
+// Legacy unrestricted CRUD remains disabled.
+router.use((_req, res) => {
+  sendError(res, 'Operaciones de pedidos temporalmente no disponibles', 503);
+});
 
 export default router;
