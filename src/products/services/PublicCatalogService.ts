@@ -93,15 +93,23 @@ export class PublicCatalogService {
     return product;
   }
 
+  async pharmacyListingDetail(productId: string, pharmacyId: string) {
+    const listing = await AppDataSource.getRepository(PharmacyProduct).findOne({
+      where: { productId, pharmacyId, active: true },
+    });
+    if (!listing) throw new AppError(404, 'Listing not found');
+    return this.listingDetail(listing.id);
+  }
+
   async listingDetail(id: string) {
     const listing = await AppDataSource.getRepository(PharmacyProduct).findOne({
       where: { id, active: true }, relations: { product: { laboratory: true, category: true }, pharmacy: true },
     });
-    if (!listing || listing.quantity <= 0) throw new AppError(404, 'Listing not found');
+    if (!listing) throw new AppError(404, 'Listing not found');
     const { pharmacy } = listing;
     return {
       listingId: listing.id, product: listing.product, price: listing.price,
-      available: true, updatedAt: listing.updatedAt,
+      available: listing.quantity > 0, updatedAt: listing.updatedAt,
       pharmacy: { id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
         lat: pharmacy.lat, lng: pharmacy.lng, phone: pharmacy.phone, weeklyHours: pharmacy.weeklyHours },
     };
