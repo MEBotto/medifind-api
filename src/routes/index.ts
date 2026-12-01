@@ -24,6 +24,8 @@ import categoryRoutes from '@/products/routes/categorys.routes';
 import laboratoryRoutes from '@/products/routes/laboratorys.routes';
 import favouritePharmacyRoutes from '@/users/routes/favouritepharmacys.routes';
 
+import publicPharmacyRoutes from '@/pharmacies/routes/public-pharmacies.routes';
+
 const router = Router();
 
 // Rutas principales
@@ -40,6 +42,7 @@ router.use('/shifts', shiftRoutes);
 router.use('/shiftrotationrules', shiftRotationRuleRoutes);
 router.use('/shiftrotationruleshifts', shiftRotationRuleShiftRoutes);
 router.use('/pharmacys', pharmacyRoutes);
+router.use('/public/pharmacies', publicPharmacyRoutes);
 router.use('/orders', orderRoutes);
 router.use('/orderitems', orderItemRoutes);
 router.use('/customers', customerRoutes);
