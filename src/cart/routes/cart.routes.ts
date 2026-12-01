@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authenticateJWT, AuthRequest } from '@/middleware/auth.middleware';
 import { AppError } from '@/middleware/error.middleware';
 import { sendSuccess } from '@/utils/api.utils';
-import { CartListingIdSchema, CartQuantitySchema } from '../dtos/cart.dto';
+import { CartListingIdSchema, CartQuantitySchema, CartMergeSchema } from '../dtos/cart.dto';
 import CartService from '../services/CartService';
 
 const router = Router();
@@ -18,6 +18,15 @@ router.use((req: AuthRequest, _res, next) => {
 router.get('/', async (req: AuthRequest, res, next) => {
   try { sendSuccess(res, await service.get(req.user!.id)); }
   catch (error) { next(error); }
+});
+
+router.post('/merge', async (req: AuthRequest, res, next) => {
+  try {
+    const key = CartListingIdSchema.safeParse(req.get('Idempotency-Key'));
+    const body = CartMergeSchema.safeParse(req.body);
+    if (!key.success || !body.success) throw new AppError(400, 'Invalid cart merge');
+    sendSuccess(res, await service.merge(req.user!.id, key.data, body.data));
+  } catch (error) { next(error); }
 });
 
 router.put('/items/:listingId', async (req: AuthRequest, res, next) => {

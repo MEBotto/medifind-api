@@ -1,9 +1,10 @@
-import { EntityManager } from 'typeorm';
+import { EntityManager, In } from 'typeorm';
+import { createHash } from 'node:crypto';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { CartItem } from '../models/CartItem';
-import { MAX_CART_ITEMS } from '../dtos/cart.dto';
+import { MAX_CART_ITEMS, CartMergeDTO } from '../dtos/cart.dto';
 
 export default class CartService {
   private async snapshot(manager: EntityManager, userId: string) {
@@ -56,6 +57,53 @@ export default class CartService {
         throw new AppError(409, 'Cart cannot contain more than 100 listings');
       }
       await repo.save(repo.create({ userId, listingId, quantity }));
+    });
+  }
+
+  async merge(userId: string, key: string, input: CartMergeDTO) {
+    const items = [...input.items].sort((a, b) => a.listingId.localeCompare(b.listingId));
+    const hash = createHash('sha256').update(JSON.stringify(items)).digest('hex');
+    return AppDataSource.transaction('READ COMMITTED', async manager => {
+      const accounts = await manager.query('SELECT "id" FROM "users" WHERE "id" = $1 FOR NO KEY UPDATE', [userId]);
+      if (!accounts.length) throw new AppError(401, 'Account no longer available');
+      const [record] = await manager.query(
+        'SELECT "requestHash", "adjustments" FROM "cart_merge_idempotency" WHERE "userId" = $1 AND "key" = $2',
+        [userId, key],
+      );
+      if (record) {
+        if (record.requestHash !== hash) throw new AppError(409, 'Idempotency key already used for a different cart merge');
+        return { ...await this.snapshot(manager, userId), adjustments: record.adjustments, replayed: true };
+      }
+      const repo = manager.getRepository(CartItem);
+      const existing = await repo.findBy({ userId });
+      const byId = new Map(existing.map(item => [item.listingId, item]));
+      const listings = await manager.getRepository(PharmacyProduct).findBy({ id: In(items.map(item => item.listingId)) });
+      const available = new Map(listings.map(item => [item.id, item]));
+      let count = existing.length;
+      const adjustments: { listingId: string; requestedQuantity: number; addedQuantity: number; reason: string }[] = [];
+      for (const item of items) {
+        const previous = byId.get(item.listingId);
+        const listing = available.get(item.listingId);
+        const current = previous?.quantity ?? 0;
+        let added = 0;
+        let reason = 'insufficient_stock';
+        if (!listing?.active || listing.quantity === 0) reason = 'unavailable';
+        else if (!previous && count >= MAX_CART_ITEMS) reason = 'cart_limit';
+        else {
+          added = Math.min(item.quantity, Math.max(0, Math.min(999, listing.quantity) - current));
+          if (added > 0) {
+            await repo.save(repo.create({ userId, listingId: item.listingId, quantity: current + added }));
+            if (!previous) count++;
+          }
+          if (listing.quantity >= 999 && current + added === 999) reason = 'quantity_limit';
+        }
+        if (added < item.quantity) adjustments.push({ listingId: item.listingId, requestedQuantity: item.quantity, addedQuantity: added, reason });
+      }
+      await manager.query(
+        'INSERT INTO "cart_merge_idempotency" ("userId", "key", "requestHash", "adjustments") VALUES ($1, $2, $3, $4::jsonb)',
+        [userId, key, hash, JSON.stringify(adjustments)],
+      );
+      return { ...await this.snapshot(manager, userId), adjustments, replayed: false };
     });
   }
 
