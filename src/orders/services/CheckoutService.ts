@@ -34,7 +34,7 @@ export default class CheckoutService {
         [userId, normalizedKey],
       );
       if (!record || record.requestHash !== hash) {
-        throw new AppError(409, 'Idempotency key already used for a different checkout');
+        throw new AppError(409, 'Idempotency key already used for a different checkout', undefined, 'CHECKOUT_IDEMPOTENCY_CONFLICT');
       }
       if (record.response !== null) return record.response;
       // Serialize profile provisioning for this account.
@@ -53,7 +53,7 @@ export default class CheckoutService {
         take: 2,
       });
       if (customers.length > 1) {
-        throw new AppError(409, 'Multiple customer profiles require administrator review');
+        throw new AppError(409, 'Multiple customer profiles require administrator review', undefined, 'CHECKOUT_PROFILE_CONFLICT');
       }
       const customer = customers[0] ?? await customerRepo.save(customerRepo.create({
         user: { id: userId },
@@ -78,7 +78,7 @@ export default class CheckoutService {
           if (!listing || listing.pharmacy.id !== group.pharmacyId ||
               !listing.active || listing.quantity < item.quantity ||
               (listing.price !== null && !/^\d{1,10}\.\d{2}$/.test(listing.price))) {
-            throw new AppError(409, 'Listing unavailable or insufficient stock');
+            throw new AppError(409, 'Listing unavailable or insufficient stock', undefined, 'CHECKOUT_LISTING_UNAVAILABLE');
           }
           return { listing, quantity: item.quantity, price: listing.price };
         });

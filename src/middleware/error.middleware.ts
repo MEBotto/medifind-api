@@ -11,6 +11,7 @@ export class AppError extends Error {
     public statusCode: number,
     message: string,
     public validationErrors?: ValidationError[],
+    public code?: string,
   ) {
     super(message);
     this.name = 'AppError';
@@ -26,7 +27,7 @@ export const errorHandler = (
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({
       status: 'error',
-      code: err.validationErrors ? 'VALIDATION_ERROR' : 'REQUEST_FAILED',
+      code: err.code ?? (err.validationErrors ? 'VALIDATION_ERROR' : 'REQUEST_FAILED'),
       message: err.message,
       ...(err.validationErrors && { errors: err.validationErrors }),
     });
