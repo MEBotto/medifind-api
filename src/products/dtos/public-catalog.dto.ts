@@ -30,3 +30,23 @@ export const ProductPharmaciesQuerySchema = z.object({
   }
 });
 export type ProductPharmaciesQuery = z.infer<typeof ProductPharmaciesQuerySchema>;
+
+const listingIds = z.string().max(4000).transform(value => value.split(',').map(id => id.trim()))
+  .pipe(z.array(z.string().uuid()).min(1).max(100)).optional();
+const listingPrice = z.string().regex(/^\d{1,10}(\.\d{1,2})?$/).optional();
+
+export const PublicListingsQuerySchema = z.object({
+  q: z.string().trim().max(100).default(''),
+  pharmacyId: listingIds,
+  categoryId: listingIds,
+  laboratoryId: listingIds,
+  minPrice: listingPrice,
+  maxPrice: listingPrice,
+  available: z.enum(['true', 'false']).transform(value => value === 'true').optional(),
+  orderBy: z.enum(['name', 'price', 'updatedAt']).default('name'),
+  order: z.enum(['ASC', 'DESC']).default('ASC'),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+}).strict().refine(data => data.minPrice === undefined || data.maxPrice === undefined ||
+  Number(data.minPrice) <= Number(data.maxPrice), { path: ['maxPrice'], message: 'Invalid price range' });
+export type PublicListingsQuery = z.infer<typeof PublicListingsQuerySchema>;
