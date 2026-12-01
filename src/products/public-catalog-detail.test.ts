@@ -35,10 +35,22 @@ describe('Public catalog detail', () => {
     expect(response.body).not.toHaveProperty('quantity');
     expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id, active: true } }));
   });
-  it('rejects unavailable listings', async () => {
+  it('returns active out-of-stock listings and rejects missing listings', async () => {
     findOne.mockResolvedValueOnce({ ...listing, quantity: 0 }).mockResolvedValueOnce(null);
+    const response = await request(app).get('/catalog/listings/' + id);
+    expect(response.status).toBe(200);
+    expect(response.body.available).toBe(false);
+    expect(response.body).not.toHaveProperty('quantity');
     expect((await request(app).get('/catalog/listings/' + id)).status).toBe(404);
-    expect((await request(app).get('/catalog/listings/' + id)).status).toBe(404);
+  });
+  it('returns a listing by product and pharmacy identifiers', async () => {
+    findOne.mockResolvedValue(listing);
+    const response = await request(app).get('/catalog/' + id + '/pharmacies/' + id);
+    expect(response.status).toBe(200);
+    expect(response.body.listingId).toBe(id);
+    expect(findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { product: { id }, pharmacy: { id }, active: true },
+    }));
   });
   it('rejects missing products', async () => {
     findOne.mockResolvedValue(null);
