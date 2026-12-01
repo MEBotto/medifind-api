@@ -6,16 +6,41 @@ import { PublicCatalogQuery, ProductPharmaciesQuery, PublicListingsQuery } from 
 
 export class PublicCatalogService {
 
-  async listings(filters: PublicListingsQuery) {
-    const qb = AppDataSource.getRepository(PharmacyProduct).createQueryBuilder('listing')
+  private createListingsQuery() {
+    return AppDataSource.getRepository(PharmacyProduct).createQueryBuilder('listing')
       .innerJoinAndSelect('listing.product', 'product')
       .innerJoinAndSelect('listing.pharmacy', 'pharmacy')
       .leftJoinAndSelect('product.category', 'category')
       .leftJoinAndSelect('product.laboratory', 'laboratory')
       .where('listing.active = true');
+  }
+
+  async filters() {
+    const qb = this.createListingsQuery();
+    const getOptions = async (alias: 'category' | 'laboratory' | 'pharmacy') => {
+      const rows = await qb.clone()
+        .select(`${alias}.id`, 'id')
+        .addSelect(`${alias}.name`, 'name')
+        .addSelect('COUNT(DISTINCT listing.id)', 'count')
+        .andWhere(`${alias}.id IS NOT NULL`)
+        .groupBy(`${alias}.id`)
+        .addGroupBy(`${alias}.name`)
+        .orderBy(`${alias}.name`, 'ASC')
+        .addOrderBy(`${alias}.id`, 'ASC')
+        .getRawMany<{ id: string; name: string; count: string }>();
+      return rows.map(row => ({ id: row.id, name: row.name, count: Number(row.count) }));
+    };
+    const [categories, laboratories, pharmacies] = await Promise.all([
+      getOptions('category'), getOptions('laboratory'), getOptions('pharmacy'),
+    ]);
+    return { categories, laboratories, pharmacies };
+  }
+
+  async listings(filters: PublicListingsQuery) {
+    const qb = this.createListingsQuery();
     if (filters.q) {
       qb.andWhere('(product.name ILIKE :term OR product.barcode ILIKE :term OR laboratory.name ILIKE :term)', {
-        term: `%${filters.q.replace(/[\\%_]/g, '\\export class PublicCatalogService {')}%`,
+        term: `%${filters.q.replace(/[\\%_]/g, '\\$&')}%`,
       });
     }
     if (filters.pharmacyId) qb.andWhere('pharmacy.id IN (:...pharmacyIds)', { pharmacyIds: filters.pharmacyId });

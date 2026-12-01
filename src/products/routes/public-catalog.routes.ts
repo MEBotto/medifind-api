@@ -15,6 +15,12 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 });
 
 
+router.get('/filters', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await service.filters());
+  } catch (error) { next(error); }
+});
+
 router.get('/listings', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const parsed = PublicListingsQuerySchema.safeParse(req.query);
