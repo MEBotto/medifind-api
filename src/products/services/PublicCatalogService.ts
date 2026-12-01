@@ -95,7 +95,7 @@ export class PublicCatalogService {
 
   async pharmacyListingDetail(productId: string, pharmacyId: string) {
     const listing = await AppDataSource.getRepository(PharmacyProduct).findOne({
-      where: { productId, pharmacyId, active: true },
+      where: { product: { id: productId }, pharmacy: { id: pharmacyId }, active: true },
     });
     if (!listing) throw new AppError(404, 'Listing not found');
     return this.listingDetail(listing.id);
