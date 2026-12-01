@@ -1,3 +1,4 @@
+import { CartItem } from '@/cart/models/CartItem';
 import { User } from '@/users/models/User';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -97,6 +98,20 @@ export default class CheckoutService {
         }
         result.push({ id: order.id, number: order.number, date: order.date.toISOString(),
           estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, totalPrice: checkoutTotal, state: order.state, voidedAt: null, voidReason: null });
+      }
+      // Consume only purchased quantities, preserving unrelated or remaining cart items.
+      // The account lock above serializes this with cart mutations.
+      const cartRepo = manager.getRepository(CartItem);
+      for (const group of groups) {
+        for (const item of group.items) {
+          const cartItem = await cartRepo.findOneBy({ userId, listingId: item.listingId });
+          if (!cartItem) continue;
+          if (cartItem.quantity <= item.quantity) {
+            await cartRepo.delete({ userId, listingId: item.listingId });
+          } else {
+            await cartRepo.save({ ...cartItem, quantity: cartItem.quantity - item.quantity });
+          }
+        }
       }
       await manager.query(
         'UPDATE "checkout_idempotency" SET "response" = $3::jsonb WHERE "userId" = $1 AND "key" = $2',

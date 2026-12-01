@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import CartService from '@/cart/services/CartService';
+import { CartMergeIdempotency1800000004000 } from '@/migrations/1800000004000-CartMergeIdempotency';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import app from '@/app';
@@ -27,6 +29,8 @@ suite('Reservations (isolated PostgreSQL)', () => {
   let role: Role;
   let createdRole = false;
   let createdTable = false;
+  let createdMergeTable = false;
+  const cart = new CartService();
   const input = (quantity: number) => [{ pharmacyId: pharmacy.id, items: [{ listingId: listing.id, quantity }] }];
   const stock = async () => (await AppDataSource.getRepository(PharmacyProduct).findOneByOrFail({ id: listing.id })).quantity;
 
@@ -38,6 +42,10 @@ suite('Reservations (isolated PostgreSQL)', () => {
       if (!(await runner.hasTable('checkout_idempotency'))) {
         await new CheckoutIdempotency1796000000001().up(runner);
         createdTable = true;
+      }
+      if (!(await runner.hasTable('cart_merge_idempotency'))) {
+        await new CartMergeIdempotency1800000004000().up(runner);
+        createdMergeTable = true;
       }
     } finally { await runner.release(); }
     const roles = AppDataSource.getRepository(Role);
@@ -80,6 +88,7 @@ suite('Reservations (isolated PostgreSQL)', () => {
       if (pharmacy) await AppDataSource.getRepository(Pharmacy).delete(pharmacy.id);
       if (createdRole) await AppDataSource.getRepository(Role).delete(role.id);
       if (createdTable) await AppDataSource.query('DROP TABLE "checkout_idempotency"');
+      if (createdMergeTable) await AppDataSource.query('DROP TABLE "cart_merge_idempotency"');
     } finally { await AppDataSource.destroy(); }
   });
 
@@ -123,6 +132,39 @@ suite('Reservations (isolated PostgreSQL)', () => {
       await inventory.delete(secondListing.id);
       await pharmacies.delete(second.id);
     }
+  });
+
+  it('isolates carts and merges guest quantities only once, even concurrently', async () => {
+    await cart.setQuantity(user.id, listing.id, 2);
+    await cart.setQuantity(other.id, listing.id, 1);
+    const key = randomUUID();
+    const payload = { items: [{ listingId: listing.id, quantity: 9 }] };
+    const results = await Promise.all([cart.merge(user.id, key, payload), cart.merge(user.id, key, payload)]);
+    expect(results.map(result => result.replayed).sort()).toEqual([false, true]);
+    expect(results[0].adjustments).toEqual([{ listingId: listing.id, requestedQuantity: 9, addedQuantity: 8, reason: 'insufficient_stock' }]);
+    expect((await cart.get(user.id)).items[0].quantity).toBe(10);
+    expect((await cart.get(other.id)).items[0].quantity).toBe(1);
+    expect(await stock()).toBe(10);
+    await expect(cart.merge(user.id, key, { items: [{ listingId: listing.id, quantity: 1 }] })).rejects.toThrow();
+    await cart.clear(user.id);
+    await cart.clear(other.id);
+  });
+
+  it('consumes purchased quantities atomically and does not consume them again on replay', async () => {
+    await cart.setQuantity(user.id, listing.id, 5);
+    await cart.setQuantity(other.id, listing.id, 2);
+    await expect(checkout.checkout(user.id, input(11), randomUUID())).rejects.toThrow();
+    expect((await cart.get(user.id)).items[0].quantity).toBe(5);
+    const key = randomUUID();
+    const result = await checkout.checkout(user.id, input(3), key);
+    expect((await cart.get(user.id)).items[0].quantity).toBe(2);
+    expect((await cart.get(other.id)).items[0].quantity).toBe(2);
+    await checkout.checkout(user.id, input(3), key);
+    expect((await cart.get(user.id)).items[0].quantity).toBe(2);
+    await cancellation.cancel(user.id, result[0].id, 'Cleanup');
+    await cart.clear(user.id);
+    await cart.clear(other.id);
+    expect(await stock()).toBe(10);
   });
 
   it('prevents concurrent reservations from overselling stock', async () => {
