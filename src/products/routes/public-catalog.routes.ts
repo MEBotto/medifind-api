@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { AppError } from '@/middleware/error.middleware';
-import { PublicCatalogQuerySchema, PublicProductIdSchema, ProductPharmaciesQuerySchema } from '../dtos/public-catalog.dto';
+import { PublicCatalogQuerySchema, PublicProductIdSchema, ProductPharmaciesQuerySchema, PublicListingsQuerySchema } from '../dtos/public-catalog.dto';
 import { PublicCatalogService } from '../services/PublicCatalogService';
 
 const router = Router();
@@ -11,6 +11,15 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const parsed = PublicCatalogQuerySchema.safeParse(req.query);
     if (!parsed.success) throw new AppError(400, 'Invalid search parameters');
     res.json(await service.search(parsed.data));
+  } catch (error) { next(error); }
+});
+
+
+router.get('/listings', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = PublicListingsQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new AppError(400, 'Invalid listing search parameters');
+    res.json(await service.listings(parsed.data));
   } catch (error) { next(error); }
 });
 

@@ -2,9 +2,47 @@ import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { CatalogProduct } from '../models/CatalogProduct';
 import { PharmacyProduct } from '../models/PharmacyProduct';
-import { PublicCatalogQuery, ProductPharmaciesQuery } from '../dtos/public-catalog.dto';
+import { PublicCatalogQuery, ProductPharmaciesQuery, PublicListingsQuery } from '../dtos/public-catalog.dto';
 
 export class PublicCatalogService {
+
+  async listings(filters: PublicListingsQuery) {
+    const qb = AppDataSource.getRepository(PharmacyProduct).createQueryBuilder('listing')
+      .innerJoinAndSelect('listing.product', 'product')
+      .innerJoinAndSelect('listing.pharmacy', 'pharmacy')
+      .leftJoinAndSelect('product.category', 'category')
+      .leftJoinAndSelect('product.laboratory', 'laboratory')
+      .where('listing.active = true');
+    if (filters.q) {
+      qb.andWhere('(product.name ILIKE :term OR product.barcode ILIKE :term OR laboratory.name ILIKE :term)', {
+        term: `%${filters.q.replace(/[\\%_]/g, '\\export class PublicCatalogService {')}%`,
+      });
+    }
+    if (filters.pharmacyId) qb.andWhere('pharmacy.id IN (:...pharmacyIds)', { pharmacyIds: filters.pharmacyId });
+    if (filters.categoryId) qb.andWhere('category.id IN (:...categoryIds)', { categoryIds: filters.categoryId });
+    if (filters.laboratoryId) qb.andWhere('laboratory.id IN (:...laboratoryIds)', { laboratoryIds: filters.laboratoryId });
+    if (filters.minPrice !== undefined) qb.andWhere('listing.price >= :minPrice', { minPrice: filters.minPrice });
+    if (filters.maxPrice !== undefined) qb.andWhere('listing.price <= :maxPrice', { maxPrice: filters.maxPrice });
+    if (filters.available !== undefined) qb.andWhere(filters.available ? 'listing.quantity > 0' : 'listing.quantity = 0');
+    const sort = { name: 'product.name', price: 'listing.price', updatedAt: 'listing.updatedAt' } as const;
+    qb.orderBy(sort[filters.orderBy], filters.order, 'NULLS LAST').addOrderBy('listing.id', 'ASC');
+    const [listings, total] = await qb.skip((filters.page - 1) * filters.limit).take(filters.limit).getManyAndCount();
+    return {
+      data: listings.map(listing => ({
+        product: listing.product,
+        availability: {
+          listingId: listing.id,
+          pharmacy: {
+            id: listing.pharmacy.id, name: listing.pharmacy.name, address: listing.pharmacy.adress,
+            lat: listing.pharmacy.lat, lng: listing.pharmacy.lng, phone: listing.pharmacy.phone,
+          },
+          price: listing.price, available: listing.quantity > 0, updatedAt: listing.updatedAt, distanceKm: null,
+        },
+      })),
+      pagination: { page: filters.page, limit: filters.limit, total, pages: Math.ceil(total / filters.limit) },
+    };
+  }
+
   async search({ q, page, limit }: PublicCatalogQuery) {
     const query = AppDataSource.getRepository(CatalogProduct)
       .createQueryBuilder('product')
