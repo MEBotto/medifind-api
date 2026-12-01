@@ -68,7 +68,7 @@ router.get('/', async (req, res, next) => {
       return;
     }
     const [rows, total] = await qb.skip((page - 1) * limit).take(limit).getManyAndCount();
-    res.json({ data: rows.map(p => serialize(p, ctx)), total, page, limit, totalPages: Math.ceil(total / limit) });
+    res.json({ data: rows.map(map), total, page, limit, totalPages: Math.ceil(total / limit) });
   } catch (error) { next(error); }
 });
 
