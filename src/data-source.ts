@@ -2,6 +2,7 @@ import { DataSource } from 'typeorm';
 import 'dotenv/config';
 import { logger } from '@/utils/logger';
 
+import { CartItem } from './cart/models/CartItem';
 import { RefreshSession } from './users/models/RefreshSession';
 import { User } from './users/models/User';
 import { Notification } from './notifications/models/Notification';
@@ -35,6 +36,7 @@ const AppDataSource = new DataSource({
   password: process.env.DB_PASSWORD,
   database: process.env.DB_DATABASE,
   entities: [
+    CartItem,
     RefreshSession,
     Notification,
     AuditLog,
