@@ -62,3 +62,23 @@ describe('public listing geography and scoped facets', () => {
     expect(PublicCatalogFiltersQuerySchema.safeParse({ pharmacyId: 'invalid' }).success).toBe(false);
   });
 });
+
+describe('geographic catalog facets', () => {
+  it('preserves global and pharmacy-scoped queries', () => {
+    expect(PublicCatalogFiltersQuerySchema.parse({})).toEqual({});
+    const pharmacyId = '11111111-1111-4111-8111-111111111111';
+    expect(PublicCatalogFiltersQuerySchema.parse({ pharmacyId })).toEqual({ pharmacyId: [pharmacyId] });
+    expect(PublicCatalogFiltersQuerySchema.parse({ pharmacyId, lat: '0', lng: '0', radiusKm: '5' }))
+      .toEqual({ pharmacyId: [pharmacyId], lat: 0, lng: 0, radiusKm: 5 });
+  });
+  it('rejects incomplete or invalid geography', () => {
+    for (const query of [
+      { lat: '0' }, { lng: '0' }, { radiusKm: '5' },
+      { lat: '', lng: '0' }, { lat: '91', lng: '0' },
+      { lat: '0', lng: '181' }, { lat: '0', lng: '0', radiusKm: '0' },
+      { lat: '0', lng: '0', radiusKm: '501' }, { orderBy: 'distance' },
+    ]) {
+      expect(PublicCatalogFiltersQuerySchema.safeParse(query).success).toBe(false);
+    }
+  });
+});

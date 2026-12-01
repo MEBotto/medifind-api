@@ -3,7 +3,7 @@ import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { CatalogProduct } from '../models/CatalogProduct';
 import { PharmacyProduct } from '../models/PharmacyProduct';
-import { PublicCatalogQuery, ProductPharmaciesQuery, PublicListingsQuery } from '../dtos/public-catalog.dto';
+import { PublicCatalogQuery, ProductPharmaciesQuery, PublicListingsQuery, PublicCatalogFiltersQuery } from '../dtos/public-catalog.dto';
 
 export class PublicCatalogService {
 
@@ -16,9 +16,17 @@ export class PublicCatalogService {
       .where('listing.active = true');
   }
 
-  async filters(pharmacyIds?: string[]) {
+  async filters(filters: PublicCatalogFiltersQuery = {}) {
     const qb = this.createListingsQuery();
-    if (pharmacyIds?.length) qb.andWhere('pharmacy.id IN (:...pharmacyIds)', { pharmacyIds });
+    if (filters.pharmacyId?.length) qb.andWhere('pharmacy.id IN (:...pharmacyIds)', { pharmacyIds: filters.pharmacyId });
+    if (filters.lat !== undefined && filters.lng !== undefined) {
+      qb.andWhere('pharmacy.lat IS NOT NULL AND pharmacy.lng IS NOT NULL');
+      if (filters.radiusKm !== undefined) {
+        qb.andWhere(`${pharmacyDistanceSql} <= :radiusKm`, {
+          lat: filters.lat, lng: filters.lng, radiusKm: filters.radiusKm,
+        });
+      }
+    }
     const getOptions = async (alias: 'category' | 'laboratory' | 'pharmacy') => {
       const rows = await qb.clone()
         .select(`${alias}.id`, 'id')

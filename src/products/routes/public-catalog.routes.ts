@@ -19,7 +19,7 @@ router.get('/filters', async (req: Request, res: Response, next: NextFunction) =
   try {
     const parsed = PublicCatalogFiltersQuerySchema.safeParse(req.query);
     if (!parsed.success) throw new AppError(400, 'Invalid catalog filter parameters');
-    res.json(await service.filters(parsed.data.pharmacyId));
+    res.json(await service.filters(parsed.data));
   } catch (error) { next(error); }
 });
 

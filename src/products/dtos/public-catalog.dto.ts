@@ -53,4 +53,5 @@ export const PublicListingsQuerySchema = z.object({
   Number(data.minPrice) <= Number(data.maxPrice), { path: ['maxPrice'], message: 'Invalid price range' }).superRefine(validateGeo);
 export type PublicListingsQuery = z.infer<typeof PublicListingsQuerySchema>;
 
-export const PublicCatalogFiltersQuerySchema = z.object({ pharmacyId: listingIds }).strict();
+export const PublicCatalogFiltersQuerySchema = z.object({ pharmacyId: listingIds, ...geoFields }).strict().superRefine(validateGeo);
+export type PublicCatalogFiltersQuery = z.infer<typeof PublicCatalogFiltersQuerySchema>;
