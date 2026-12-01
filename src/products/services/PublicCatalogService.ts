@@ -1,3 +1,4 @@
+import { distanceKm, pharmacyDistanceSql } from '@/pharmacies/utils/public-geo';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { CatalogProduct } from '../models/CatalogProduct';
@@ -15,8 +16,9 @@ export class PublicCatalogService {
       .where('listing.active = true');
   }
 
-  async filters() {
+  async filters(pharmacyIds?: string[]) {
     const qb = this.createListingsQuery();
+    if (pharmacyIds?.length) qb.andWhere('pharmacy.id IN (:...pharmacyIds)', { pharmacyIds });
     const getOptions = async (alias: 'category' | 'laboratory' | 'pharmacy') => {
       const rows = await qb.clone()
         .select(`${alias}.id`, 'id')
@@ -50,7 +52,14 @@ export class PublicCatalogService {
     if (filters.maxPrice !== undefined) qb.andWhere('listing.price <= :maxPrice', { maxPrice: filters.maxPrice });
     if (filters.available !== undefined) qb.andWhere(filters.available ? 'listing.quantity > 0' : 'listing.quantity = 0');
     const sort = { name: 'product.name', price: 'listing.price', updatedAt: 'listing.updatedAt' } as const;
-    qb.orderBy(sort[filters.orderBy], filters.order, 'NULLS LAST').addOrderBy('listing.id', 'ASC');
+    if (filters.lat !== undefined && filters.lng !== undefined) {
+      qb.andWhere('pharmacy.lat IS NOT NULL AND pharmacy.lng IS NOT NULL')
+        .setParameters({ lat: filters.lat, lng: filters.lng });
+      if (filters.radiusKm !== undefined) qb.andWhere(`${pharmacyDistanceSql} <= :radiusKm`, { radiusKm: filters.radiusKm });
+      if (filters.orderBy === 'distance') qb.addSelect(pharmacyDistanceSql, 'distance_km').orderBy('distance_km', filters.order);
+    }
+    if (filters.orderBy !== 'distance') qb.orderBy(sort[filters.orderBy], filters.order, 'NULLS LAST');
+    qb.addOrderBy('listing.id', 'ASC');
     const [listings, total] = await qb.skip((filters.page - 1) * filters.limit).take(filters.limit).getManyAndCount();
     return {
       data: listings.map(listing => ({
@@ -61,7 +70,8 @@ export class PublicCatalogService {
             id: listing.pharmacy.id, name: listing.pharmacy.name, address: listing.pharmacy.adress,
             lat: listing.pharmacy.lat, lng: listing.pharmacy.lng, phone: listing.pharmacy.phone,
           },
-          price: listing.price, available: listing.quantity > 0, updatedAt: listing.updatedAt, distanceKm: null,
+          price: listing.price, available: listing.quantity > 0, updatedAt: listing.updatedAt, distanceKm: filters.lat !== undefined && filters.lng !== undefined && listing.pharmacy.lat != null && listing.pharmacy.lng != null
+            ? distanceKm(filters.lat, filters.lng, Number(listing.pharmacy.lat), Number(listing.pharmacy.lng)) : null,
         },
       })),
       pagination: { page: filters.page, limit: filters.limit, total, pages: Math.ceil(total / filters.limit) },

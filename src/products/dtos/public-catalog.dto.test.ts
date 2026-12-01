@@ -1,4 +1,4 @@
-import { PublicCatalogQuerySchema, PublicProductIdSchema, ProductPharmaciesQuerySchema } from './public-catalog.dto';
+import { PublicCatalogQuerySchema, PublicProductIdSchema, ProductPharmaciesQuerySchema, PublicListingsQuerySchema, PublicCatalogFiltersQuerySchema } from './public-catalog.dto';
 
 describe('public catalog query validation', () => {
   it('requires a search term of at least two characters', () => {
@@ -44,5 +44,21 @@ describe('geographic product pharmacy search validation', () => {
     expect(ProductPharmaciesQuerySchema.safeParse({ lat: '95', lng: '0' }).success).toBe(false);
     expect(ProductPharmaciesQuerySchema.safeParse({ limit: '51' }).success).toBe(false);
     expect(ProductPharmaciesQuerySchema.safeParse({ lat: '0', lng: '181' }).success).toBe(false);
+  });
+});
+
+describe('public listing geography and scoped facets', () => {
+  it('keeps coordinates optional', () => {
+    expect(PublicListingsQuerySchema.safeParse({}).success).toBe(true);
+  });
+  it('validates distance filters', () => {
+    expect(PublicListingsQuerySchema.safeParse({ lat: '0', lng: '0', radiusKm: '5', orderBy: 'distance' }).success).toBe(true);
+    for (const query of [{ lat: '0' }, { radiusKm: '5' }, { orderBy: 'distance' }, { lat: '', lng: '0' }, { lat: '91', lng: '0' }]) {
+      expect(PublicListingsQuerySchema.safeParse(query).success).toBe(false);
+    }
+  });
+  it('validates pharmacy facet scope', () => {
+    expect(PublicCatalogFiltersQuerySchema.safeParse({ pharmacyId: '11111111-1111-4111-8111-111111111111' }).success).toBe(true);
+    expect(PublicCatalogFiltersQuerySchema.safeParse({ pharmacyId: 'invalid' }).success).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { geoFields, validateGeo } from '@/pharmacies/utils/public-geo';
 
 export const PublicCatalogQuerySchema = z.object({
   q: z.string().trim().min(2).max(100),
@@ -43,10 +44,13 @@ export const PublicListingsQuerySchema = z.object({
   minPrice: listingPrice,
   maxPrice: listingPrice,
   available: z.enum(['true', 'false']).transform(value => value === 'true').optional(),
-  orderBy: z.enum(['name', 'price', 'updatedAt']).default('name'),
+  ...geoFields,
+  orderBy: z.enum(['name', 'price', 'updatedAt', 'distance']).default('name'),
   order: z.enum(['ASC', 'DESC']).default('ASC'),
   page: z.coerce.number().int().min(1).max(10000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 }).strict().refine(data => data.minPrice === undefined || data.maxPrice === undefined ||
-  Number(data.minPrice) <= Number(data.maxPrice), { path: ['maxPrice'], message: 'Invalid price range' });
+  Number(data.minPrice) <= Number(data.maxPrice), { path: ['maxPrice'], message: 'Invalid price range' }).superRefine(validateGeo);
 export type PublicListingsQuery = z.infer<typeof PublicListingsQuerySchema>;
+
+export const PublicCatalogFiltersQuerySchema = z.object({ pharmacyId: listingIds }).strict();

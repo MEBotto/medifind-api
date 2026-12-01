@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { AppError } from '@/middleware/error.middleware';
-import { PublicCatalogQuerySchema, PublicProductIdSchema, ProductPharmaciesQuerySchema, PublicListingsQuerySchema } from '../dtos/public-catalog.dto';
+import { PublicCatalogQuerySchema, PublicProductIdSchema, ProductPharmaciesQuerySchema, PublicListingsQuerySchema, PublicCatalogFiltersQuerySchema } from '../dtos/public-catalog.dto';
 import { PublicCatalogService } from '../services/PublicCatalogService';
 
 const router = Router();
@@ -15,9 +15,11 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 });
 
 
-router.get('/filters', async (_req: Request, res: Response, next: NextFunction) => {
+router.get('/filters', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    res.json(await service.filters());
+    const parsed = PublicCatalogFiltersQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new AppError(400, 'Invalid catalog filter parameters');
+    res.json(await service.filters(parsed.data.pharmacyId));
   } catch (error) { next(error); }
 });
 

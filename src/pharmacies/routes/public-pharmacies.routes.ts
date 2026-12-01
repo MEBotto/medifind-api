@@ -1,3 +1,4 @@
+import { geoFields, validateGeo, distanceKm, pharmacyDistanceSql } from '../utils/public-geo';
 import { Router } from 'express';
 import { z } from 'zod';
 import AppDataSource from '@/data-source';
@@ -10,12 +11,15 @@ import { activeDutyDate } from '@/shifts/utils/active-duty-date';
 import { ShiftCalendarService } from '@/shifts/services/ShiftCalendarService';
 
 const router = Router();
-const querySchema = z.object({
+export const querySchema = z.object({
+  ...geoFields,
+  orderBy: z.enum(['name', 'distance']).default('name'),
+  order: z.enum(['ASC', 'DESC']).default('ASC'),
   search: z.string().trim().max(100).optional(),
   openNow: z.enum(['true', 'false']).optional(),
   page: z.coerce.number().int().min(1).max(10000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-}).strict();
+}).strict().superRefine(validateGeo);
 
 async function context() {
   const now = new Date();
@@ -43,13 +47,23 @@ router.get('/', async (req, res, next) => {
   try {
     const parsed = querySchema.safeParse(req.query);
     if (!parsed.success) throw new AppError(400, 'Invalid pharmacy search parameters');
-    const { search, openNow, page, limit } = parsed.data;
+    const { search, openNow, page, limit, lat, lng, radiusKm, orderBy, order } = parsed.data;
     const qb = AppDataSource.getRepository(Pharmacy).createQueryBuilder('pharmacy')
-      .leftJoinAndSelect('pharmacy.shift', 'shift').orderBy('pharmacy.name', 'ASC').addOrderBy('pharmacy.id', 'ASC');
+      .leftJoinAndSelect('pharmacy.shift', 'shift').orderBy('pharmacy.name', order).addOrderBy('pharmacy.id', 'ASC');
     if (search) qb.andWhere('(pharmacy.name ILIKE :term OR pharmacy.adress ILIKE :term)', { term: '%' + search.replace(/[\\%_]/g, '\\$&') + '%' });
+    if (lat !== undefined && lng !== undefined) {
+      qb.andWhere('pharmacy.lat IS NOT NULL AND pharmacy.lng IS NOT NULL').setParameters({ lat, lng });
+      if (radiusKm !== undefined) qb.andWhere(`${pharmacyDistanceSql} <= :radiusKm`, { radiusKm });
+      if (orderBy === 'distance') qb.addSelect(pharmacyDistanceSql, 'distance_km').orderBy('distance_km', order).addOrderBy('pharmacy.id', 'ASC');
+    }
     const ctx = await context();
+    const map = (p: Pharmacy) => ({
+      ...serialize(p, ctx),
+      distanceKm: lat !== undefined && lng !== undefined && p.lat != null && p.lng != null
+        ? distanceKm(lat, lng, Number(p.lat), Number(p.lng)) : null,
+    });
     if (openNow !== undefined) {
-      const rows = (await qb.getMany()).map(p => serialize(p, ctx)).filter(p => p.isOpen === (openNow === 'true'));
+      const rows = (await qb.getMany()).map(map).filter(p => p.isOpen === (openNow === 'true'));
       res.json({ data: rows.slice((page - 1) * limit, page * limit), total: rows.length, page, limit, totalPages: Math.ceil(rows.length / limit) });
       return;
     }
