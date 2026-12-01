@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const coordinate = z.string().trim().min(1).pipe(z.coerce.number().finite());
+const coordinate = z.string().trim().min(1).transform(Number).pipe(z.number().finite());
 export const geoFields = {
   lat: coordinate.pipe(z.number().min(-90).max(90)).optional(),
   lng: coordinate.pipe(z.number().min(-180).max(180)).optional(),
