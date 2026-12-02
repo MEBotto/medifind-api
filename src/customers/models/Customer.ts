@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
 import { User } from '../../users/models/User';
 import { Person } from './Person';
 import { InsurancePlan } from './InsurancePlan';
@@ -20,6 +20,9 @@ export class Customer {
   @ManyToOne(() => InsurancePlan, plan => plan.customers)
   @JoinColumn({ name: 'idInsurancePlan' })
   insurancePlan: InsurancePlan;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  membershipNumber: string | null;
 
   @OneToMany(() => Order, order => order.customer)
   orders: Order[];
