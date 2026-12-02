@@ -167,6 +167,39 @@ suite('Reservations (isolated PostgreSQL)', () => {
     expect(await stock()).toBe(10);
   });
 
+  it('persists terminal rejection even after stock is restored', async () => {
+    const key = randomUUID();
+    const inventory = AppDataSource.getRepository(PharmacyProduct);
+    await expect(checkout.checkout(user.id, input(11), key)).rejects.toMatchObject({ code: 'CHECKOUT_LISTING_UNAVAILABLE' });
+    try {
+      await inventory.update(listing.id, { quantity: 12 });
+      await expect(checkout.checkout(user.id, input(11), key)).rejects.toMatchObject({ code: 'CHECKOUT_LISTING_UNAVAILABLE' });
+      expect(await stock()).toBe(12);
+    } finally {
+      await inventory.update(listing.id, { quantity: 10 });
+    }
+  });
+
+  it('allows only one concurrent checkout of the same persisted cart', async () => {
+    await cart.setQuantity(user.id, listing.id, 2);
+    const keys = [randomUUID(), randomUUID()];
+    const results = await Promise.allSettled(keys.map(key => checkout.checkout(user.id, input(2), key, 'cart')));
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const winner = results.find(result => result.status === 'fulfilled');
+    if (!winner || winner.status !== 'fulfilled') throw new Error('No successful reservation');
+    const loserIndex = results.findIndex(result => result.status === 'rejected');
+    try {
+      expect(await stock()).toBe(8);
+      expect((await cart.get(user.id)).items).toHaveLength(0);
+      await cart.setQuantity(user.id, listing.id, 2);
+      await expect(checkout.checkout(user.id, input(2), keys[loserIndex], 'cart')).rejects.toMatchObject({ code: 'CHECKOUT_CART_CHANGED' });
+      expect(await stock()).toBe(8);
+    } finally {
+      await cancellation.cancel(user.id, winner.value[0].id, 'Cleanup');
+      await cart.clear(user.id);
+    }
+  });
+
   it('prevents concurrent reservations from overselling stock', async () => {
     const results = await Promise.allSettled([
       checkout.checkout(user.id, input(7), randomUUID()),

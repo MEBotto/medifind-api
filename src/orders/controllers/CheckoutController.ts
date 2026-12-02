@@ -15,7 +15,9 @@ export default class CheckoutController {
       if (!key.success) { sendError(res, 'Invalid Idempotency-Key', 400); return; }
       const input = CheckoutSchema.safeParse(req.body);
       if (!input.success) { sendError(res, 'Invalid checkout', 400); return; }
-      const orders = await this.service.checkout(req.user.id, input.data, key.data);
+      const mode = req.get('Checkout-Mode') ?? 'direct';
+      if (mode !== 'direct' && mode !== 'cart') { sendError(res, 'Invalid Checkout-Mode', 400); return; }
+      const orders = await this.service.checkout(req.user.id, input.data, key.data, mode);
       sendCreated(res, orders);
     } catch (error) { next(error); }
   };

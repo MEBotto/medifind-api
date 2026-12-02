@@ -12,7 +12,7 @@ import { OrderItem } from '../models/OrderItem';
 import { calculateReservationEstimate } from '../utils/reservation-estimates';
 
 export default class CheckoutService {
-  async checkout(userId: string, input: CheckoutDTO, idempotencyKey: string) {
+  async checkout(userId: string, input: CheckoutDTO, idempotencyKey: string, mode: 'direct' | 'cart' = 'direct') {
     const parsed = CheckoutSchema.safeParse(input);
     if (!parsed.success) throw new AppError(400, 'Invalid checkout');
     const key = z.string().uuid().safeParse(idempotencyKey);
@@ -23,8 +23,8 @@ export default class CheckoutService {
       pharmacyId: group.pharmacyId,
       items: [...group.items].sort((a, b) => a.listingId.localeCompare(b.listingId)),
     })).sort((a, b) => a.pharmacyId.localeCompare(b.pharmacyId));
-    const hash = createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
-    return AppDataSource.transaction('READ COMMITTED', async manager => {
+    const hash = createHash('sha256').update(JSON.stringify(mode === 'direct' ? canonical : { mode, groups: canonical })).digest('hex');
+    const outcome = await AppDataSource.transaction('READ COMMITTED', async manager => {
       await manager.query(
         'INSERT INTO "checkout_idempotency" ("userId", "key", "requestHash") VALUES ($1, $2, $3) ON CONFLICT ("userId", "key") DO NOTHING',
         [userId, normalizedKey, hash],
@@ -37,87 +37,117 @@ export default class CheckoutService {
         throw new AppError(409, 'Idempotency key already used for a different checkout', undefined, 'CHECKOUT_IDEMPOTENCY_CONFLICT');
       }
       if (record.response !== null) return record.response;
-      // Serialize profile provisioning for this account.
-      const user = await manager.getRepository(User).createQueryBuilder('account')
-        .leftJoinAndSelect('account.role', 'role')
-        .leftJoinAndSelect('account.person', 'person')
-        .where('account.id = :userId', { userId })
-        .setLock('for_no_key_update', undefined, ['account'])
-        .getOne();
-      if (!user || user.role?.code !== 'CUSTOMER') {
-        throw new AppError(403, 'Only customer accounts can checkout');
-      }
-      const customerRepo = manager.getRepository(Customer);
-      const customers = await customerRepo.find({
-        where: { user: { id: userId } },
-        take: 2,
-      });
-      if (customers.length > 1) {
-        throw new AppError(409, 'Multiple customer profiles require administrator review', undefined, 'CHECKOUT_PROFILE_CONFLICT');
-      }
-      const customer = customers[0] ?? await customerRepo.save(customerRepo.create({
-        user: { id: userId },
-        ...(user.person ? { person: { id: user.person.id } } : {}),
-      }));
-      const listingIds = groups.flatMap(group => group.items.map(item => item.listingId)).sort();
-      const listings = await manager.getRepository(PharmacyProduct)
-        .createQueryBuilder('listing')
-        .innerJoinAndSelect('listing.product', 'product')
-        .innerJoinAndSelect('listing.pharmacy', 'pharmacy')
-        .where('listing.id IN (:...listingIds)', { listingIds })
-        .orderBy('listing.id', 'ASC')
-        .setLock('pessimistic_write', undefined, ['listing'])
-        .getMany();
-      const byId = new Map(listings.map(listing => [listing.id, listing]));
-      const orderRepo = manager.getRepository(Order);
-      const itemRepo = manager.getRepository(OrderItem);
-      const result = [];
-      for (const group of groups) {
-        const lines = group.items.map(item => {
-          const listing = byId.get(item.listingId);
-          if (!listing || listing.pharmacy.id !== group.pharmacyId ||
-              !listing.active || listing.quantity < item.quantity ||
-              (listing.price !== null && !/^\d{1,10}\.\d{2}$/.test(listing.price))) {
-            throw new AppError(409, 'Listing unavailable or insufficient stock', undefined, 'CHECKOUT_LISTING_UNAVAILABLE');
+      await manager.query('SAVEPOINT checkout_work');
+      try {
+        // Serialize profile provisioning for this account.
+        const user = await manager.getRepository(User).createQueryBuilder('account')
+          .leftJoinAndSelect('account.role', 'role')
+          .leftJoinAndSelect('account.person', 'person')
+          .where('account.id = :userId', { userId })
+          .setLock('for_no_key_update', undefined, ['account'])
+          .getOne();
+        if (!user || user.role?.code !== 'CUSTOMER') {
+          throw new AppError(403, 'Only customer accounts can checkout');
+        }
+        if (mode === 'cart') {
+          const cartItems = await manager.getRepository(CartItem).findBy({ userId });
+          const requested = groups.flatMap(group => group.items);
+          const quantities = new Map(cartItems.map(item => [item.listingId, item.quantity]));
+          if (cartItems.length !== requested.length ||
+              requested.some(item => quantities.get(item.listingId) !== item.quantity)) {
+            throw new AppError(409, 'Cart changed before checkout', undefined, 'CHECKOUT_CART_CHANGED');
           }
-          return { listing, quantity: item.quantity, price: listing.price };
+        }
+        const customerRepo = manager.getRepository(Customer);
+        const customers = await customerRepo.find({
+          where: { user: { id: userId } },
+          take: 2,
         });
-        const { estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice } = calculateReservationEstimate(lines);
-        const order = await orderRepo.save(orderRepo.create({
-          customer, pharmacy: { id: group.pharmacyId },
-          checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, state: OrderState.PENDING,
-        }));
-        for (const line of lines) {
-          await itemRepo.save(itemRepo.create({
-            order, listing: { id: line.listing.id }, amount: line.quantity,
-            unitPrice: line.price, productName: line.listing.product.name,
-          }));
-          await manager.getRepository(PharmacyProduct).decrement(
-            { id: line.listing.id }, 'quantity', line.quantity,
-          );
+        if (customers.length > 1) {
+          throw new AppError(409, 'Multiple customer profiles require administrator review', undefined, 'CHECKOUT_PROFILE_CONFLICT');
         }
-        result.push({ id: order.id, number: order.number, date: order.date.toISOString(),
-          estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, totalPrice: checkoutTotal, state: order.state, voidedAt: null, voidReason: null });
-      }
-      // Consume only purchased quantities, preserving unrelated or remaining cart items.
-      // The account lock above serializes this with cart mutations.
-      const cartRepo = manager.getRepository(CartItem);
-      for (const group of groups) {
-        for (const item of group.items) {
-          const cartItem = await cartRepo.findOneBy({ userId, listingId: item.listingId });
-          if (!cartItem) continue;
-          if (cartItem.quantity <= item.quantity) {
-            await cartRepo.delete({ userId, listingId: item.listingId });
-          } else {
-            await cartRepo.save({ ...cartItem, quantity: cartItem.quantity - item.quantity });
+        const customer = customers[0] ?? await customerRepo.save(customerRepo.create({
+          user: { id: userId },
+          ...(user.person ? { person: { id: user.person.id } } : {}),
+        }));
+        const listingIds = groups.flatMap(group => group.items.map(item => item.listingId)).sort();
+        const listings = await manager.getRepository(PharmacyProduct)
+          .createQueryBuilder('listing')
+          .innerJoinAndSelect('listing.product', 'product')
+          .innerJoinAndSelect('listing.pharmacy', 'pharmacy')
+          .where('listing.id IN (:...listingIds)', { listingIds })
+          .orderBy('listing.id', 'ASC')
+          .setLock('pessimistic_write', undefined, ['listing'])
+          .getMany();
+        const byId = new Map(listings.map(listing => [listing.id, listing]));
+        const orderRepo = manager.getRepository(Order);
+        const itemRepo = manager.getRepository(OrderItem);
+        const result = [];
+        for (const group of groups) {
+          const lines = group.items.map(item => {
+            const listing = byId.get(item.listingId);
+            if (!listing || listing.pharmacy.id !== group.pharmacyId ||
+                !listing.active || listing.quantity < item.quantity ||
+                (listing.price !== null && !/^\d{1,10}\.\d{2}$/.test(listing.price))) {
+              throw new AppError(409, 'Listing unavailable or insufficient stock', undefined, 'CHECKOUT_LISTING_UNAVAILABLE');
+            }
+            return { listing, quantity: item.quantity, price: listing.price };
+          });
+          const { estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice } = calculateReservationEstimate(lines);
+          const order = await orderRepo.save(orderRepo.create({
+            customer, pharmacy: { id: group.pharmacyId },
+            checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, state: OrderState.PENDING,
+          }));
+          for (const line of lines) {
+            await itemRepo.save(itemRepo.create({
+              order, listing: { id: line.listing.id }, amount: line.quantity,
+              unitPrice: line.price, productName: line.listing.product.name,
+            }));
+            await manager.getRepository(PharmacyProduct).decrement(
+              { id: line.listing.id }, 'quantity', line.quantity,
+            );
+          }
+          result.push({ id: order.id, number: order.number, date: order.date.toISOString(),
+            estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, totalPrice: checkoutTotal, state: order.state, voidedAt: null, voidReason: null });
+        }
+        // Consume only purchased quantities, preserving unrelated or remaining cart items.
+        // The account lock above serializes this with cart mutations.
+        const cartRepo = manager.getRepository(CartItem);
+        for (const group of groups) {
+          for (const item of group.items) {
+            const cartItem = await cartRepo.findOneBy({ userId, listingId: item.listingId });
+            if (!cartItem) continue;
+            if (cartItem.quantity <= item.quantity) {
+              await cartRepo.delete({ userId, listingId: item.listingId });
+            } else {
+              await cartRepo.save({ ...cartItem, quantity: cartItem.quantity - item.quantity });
+            }
           }
         }
+        await manager.query(
+          'UPDATE "checkout_idempotency" SET "response" = $3::jsonb WHERE "userId" = $1 AND "key" = $2',
+          [userId, normalizedKey, JSON.stringify(result)],
+        );
+        await manager.query('RELEASE SAVEPOINT checkout_work');
+        return result;
+      } catch (error) {
+        if (!(error instanceof AppError) || error.statusCode !== 409 ||
+            !['CHECKOUT_PROFILE_CONFLICT', 'CHECKOUT_LISTING_UNAVAILABLE', 'CHECKOUT_CART_CHANGED'].includes(error.code ?? '')) {
+          throw error;
+        }
+        await manager.query('ROLLBACK TO SAVEPOINT checkout_work');
+        await manager.query('RELEASE SAVEPOINT checkout_work');
+        const rejection = { rejected: true, code: error.code, message: error.message };
+        await manager.query(
+          'UPDATE "checkout_idempotency" SET "response" = $3::jsonb WHERE "userId" = $1 AND "key" = $2',
+          [userId, normalizedKey, JSON.stringify(rejection)],
+        );
+        return rejection;
       }
-      await manager.query(
-        'UPDATE "checkout_idempotency" SET "response" = $3::jsonb WHERE "userId" = $1 AND "key" = $2',
-        [userId, normalizedKey, JSON.stringify(result)],
-      );
-      return result;
     });
+    if (outcome?.rejected === true) {
+      throw new AppError(409, outcome.message, undefined, outcome.code);
+    }
+    return outcome;
   }
 }
