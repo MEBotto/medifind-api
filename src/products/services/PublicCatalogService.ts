@@ -1,3 +1,4 @@
+import { productImages, presentProduct, pharmacyImages } from '@/media/services/MediaPresentation';
 import { distanceKm, pharmacyDistanceSql } from '@/pharmacies/utils/public-geo';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
@@ -69,13 +70,14 @@ export class PublicCatalogService {
     if (filters.orderBy !== 'distance') qb.orderBy(sort[filters.orderBy], filters.order, 'NULLS LAST');
     qb.addOrderBy('listing.id', 'ASC');
     const [listings, total] = await qb.skip((filters.page - 1) * filters.limit).take(filters.limit).getManyAndCount();
+    const galleries = await productImages(listings.map(listing => listing.product.id));
     return {
       data: listings.map(listing => ({
-        product: listing.product,
+        product: presentProduct(listing.product, galleries),
         availability: {
           listingId: listing.id,
           pharmacy: {
-            id: listing.pharmacy.id, name: listing.pharmacy.name, address: listing.pharmacy.adress,
+            ...pharmacyImages(listing.pharmacy), id: listing.pharmacy.id, name: listing.pharmacy.name, address: listing.pharmacy.adress,
             lat: listing.pharmacy.lat, lng: listing.pharmacy.lng, phone: listing.pharmacy.phone,
           },
           price: listing.price, available: listing.quantity > 0, updatedAt: listing.updatedAt, distanceKm: filters.lat !== undefined && filters.lng !== undefined && listing.pharmacy.lat != null && listing.pharmacy.lng != null
@@ -100,7 +102,8 @@ export class PublicCatalogService {
       .addOrderBy('product.id', 'ASC')
       .skip((page - 1) * limit).take(limit);
     const [products, total] = await query.getManyAndCount();
-    return { data: products, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
+    const galleries = await productImages(products.map(product => product.id));
+    return { data: products.map(product => presentProduct(product, galleries)), pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
   }
 
   async detail(productId: string) {
@@ -108,7 +111,7 @@ export class PublicCatalogService {
       where: { id: productId }, relations: { laboratory: true, category: true },
     });
     if (!product) throw new AppError(404, 'Catalog product not found');
-    return product;
+    return presentProduct(product, await productImages([product.id]));
   }
 
   async pharmacyListingDetail(productId: string, pharmacyId: string) {
@@ -125,10 +128,11 @@ export class PublicCatalogService {
     });
     if (!listing) throw new AppError(404, 'Listing not found');
     const { pharmacy } = listing;
+    const galleries = await productImages([listing.product.id]);
     return {
       listingId: listing.id, product: listing.product, price: listing.price,
       available: listing.quantity > 0, updatedAt: listing.updatedAt,
-      pharmacy: { id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
+      pharmacy: { ...pharmacyImages(pharmacy), id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
         lat: pharmacy.lat, lng: pharmacy.lng, phone: pharmacy.phone, weeklyHours: pharmacy.weeklyHours },
     };
   }
@@ -172,7 +176,7 @@ export class PublicCatalogService {
     const pharmacies = entities.map((listing, index) => ({
       listingId: listing.id,
       pharmacy: {
-        id: listing.pharmacy.id,
+        ...pharmacyImages(listing.pharmacy), id: listing.pharmacy.id,
         name: listing.pharmacy.name,
         address: listing.pharmacy.adress,
         lat: listing.pharmacy.lat,
@@ -186,7 +190,7 @@ export class PublicCatalogService {
         (raw[index]?.distance_km == null ? null : Number(Number(raw[index].distance_km).toFixed(2))),
     }));
     return {
-      product, pharmacies,
+      product: presentProduct(product, await productImages([product.id])), pharmacies,
       pagination: { page: filters.page, limit: filters.limit, total, pages: Math.ceil(total / filters.limit) },
     };
   }

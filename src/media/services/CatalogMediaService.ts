@@ -74,6 +74,11 @@ export class CatalogMediaService {
       const row = await manager.findOneBy(ProductImage, { ...ownerWhere(owner, id), assetId });
       if (!row) throw new AppError(404, 'Image not found');
       await manager.delete(ProductImage, assetId); await detach(manager, assetId);
+      const repo = manager.getRepository(ProductImage);
+      const remaining = await repo.find({ where: ownerWhere(owner, id), order: { position: 'ASC' } });
+      for (let position = 0; position < remaining.length; position++) {
+        if (remaining[position].position !== position) await repo.update(remaining[position].assetId, { position });
+      }
     });
     await media.tryCleanup(assetId);
   }

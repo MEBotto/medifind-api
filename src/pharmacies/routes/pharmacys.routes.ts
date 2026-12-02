@@ -1,3 +1,4 @@
+import { pharmacyImages } from '@/media/services/MediaPresentation';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { PharmacySearchSchema } from '../dtos/pharmacy-search.dto';
@@ -65,7 +66,7 @@ router.get('/nearby', authenticateJWT, async (req: AuthRequest, res: Response) =
     const data = result.data.map(pharmacy => {
       const distance = distanceKm(lat, lng, Number(pharmacy.lat), Number(pharmacy.lng));
       return {
-        id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
+        ...pharmacyImages(pharmacy), id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
         lat: Number(pharmacy.lat), lng: Number(pharmacy.lng),
         distanceKm: Math.round(distance * 100) / 100,
         ...availabilityDetails(pharmacy, now, activeShiftId),
@@ -124,7 +125,7 @@ router.get('/:id/availability', authenticateJWT, async (req: AuthRequest, res: R
       if (!(error instanceof Error && 'statusCode' in error && error.statusCode === 404)) throw error;
     }
     sendSuccess(res, {
-      id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
+      ...pharmacyImages(pharmacy), id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
       phone: pharmacy.phone, lat: pharmacy.lat, lng: pharmacy.lng,
       shiftCode: pharmacy.shift?.code?.trim() ?? null,
       open24Hours: pharmacy.open24Hours, weeklyHours: pharmacy.weeklyHours,

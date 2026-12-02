@@ -1,3 +1,4 @@
+import { pharmacyImages } from '@/media/services/MediaPresentation';
 import { geoFields, validateGeo, distanceKm, pharmacyDistanceSql } from '../utils/public-geo';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -37,7 +38,7 @@ function serialize(p: Pharmacy, ctx: Awaited<ReturnType<typeof context>>) {
   const onDuty = Boolean(ctx.shiftId && p.shift?.id === ctx.shiftId);
   const isOpen = onDuty || p.open24Hours || isOpenAt(p.weeklyHours ?? [], ctx.local.dayOfWeek, ctx.local.time);
   return {
-    id: p.id, name: p.name ?? 'Farmacia', address: p.adress, phone: p.phone,
+    ...pharmacyImages(p), id: p.id, name: p.name ?? 'Farmacia', address: p.adress, phone: p.phone,
     lat: p.lat == null ? null : Number(p.lat), lng: p.lng == null ? null : Number(p.lng),
     weeklyHours: p.weeklyHours, open24Hours: p.open24Hours, onDuty, isOpen,
   };

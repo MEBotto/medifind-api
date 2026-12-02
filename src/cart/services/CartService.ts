@@ -1,3 +1,4 @@
+import { productImages } from '@/media/services/MediaPresentation';
 import { EntityManager, In } from 'typeorm';
 import { createHash } from 'node:crypto';
 import AppDataSource from '@/data-source';
@@ -13,11 +14,13 @@ export default class CartService {
       relations: { listing: { product: true, pharmacy: true } },
       order: { listingId: 'ASC' },
     });
+    const galleries = await productImages(rows.map(row => row.listing.product.id), manager);
     return { items: rows.map(row => {
       const { listing } = row;
       return {
         listingId: row.listingId,
         productId: listing.product.id,
+        imageUrl: galleries.get(listing.product.id)?.[0]?.imageUrl ?? null,
         pharmacyId: listing.pharmacy.id,
         name: listing.product.name,
         pharmacyName: listing.pharmacy.name,

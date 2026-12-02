@@ -6,6 +6,7 @@ import { logger } from '@/utils/logger';
 import { getStorageProvider } from '../factories/StorageProviderFactory';
 import { MediaAsset } from '../models/MediaAsset';
 import { ImageCategory } from '../config/image-presets';
+import { withUploadLimit } from './MediaUploadGuard';
 import { processImage } from './ImageProcessorService';
 
 const STAGING_TTL = 24 * 60 * 60 * 1000;
@@ -13,6 +14,7 @@ export const avatarPath = (id: string | null | undefined) => id ? '/api/media/' 
 
 export class MediaService {
   async stage(userId: string, input: Buffer, category: ImageCategory): Promise<string> {
+    return withUploadLimit(userId, async () => {
     const image = await processImage(input, category);
     const id = randomUUID();
     const provider = process.env.STORAGE_PROVIDER ?? 'local';
@@ -26,6 +28,7 @@ export class MediaService {
       size: image.size, checksum: image.checksum, uploadedBy: userId });
     await storage.put(storageKey, image.buffer, image.mimeType);
     return id;
+    });
   }
 
   async replaceAvatar(userId: string, input: Buffer) {
