@@ -7,10 +7,16 @@ on:
     branches: [develop]
   workflow_dispatch:
 
+# Cancel obsolete runs when a new commit is pushed to the same PR/branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     name: Build and unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +34,9 @@ jobs:
 
   authentication-api:
     name: Authentication API (Supertest)
+    needs: build-and-test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -95,7 +103,9 @@ jobs:
 
   fresh-database:
     name: Fresh database setup
+    needs: build-and-test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -166,7 +176,9 @@ jobs:
 
   pharmacy-integration:
     name: Pharmacy PostgreSQL + HTTP integration
+    needs: build-and-test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     services:
       postgres:
