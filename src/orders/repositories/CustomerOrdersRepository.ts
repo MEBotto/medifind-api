@@ -1,3 +1,4 @@
+import { pharmacyImages, productImages } from '@/media/services/MediaPresentation';
 import AppDataSource from '@/data-source';
 import { Order } from '../models/Order';
 
@@ -11,7 +12,7 @@ export default class CustomerOrdersRepository {
       .where('owner.id = :userId', { userId })
       .select(['orders.id', 'orders.number', 'orders.date', 'orders.totalPrice',
         'orders.checkoutTotal', 'orders.estimatedKnownSubtotal', 'orders.hasUnknownPrice', 'orders.state', 'orders.voidedAt', 'orders.voidReason',
-        'pharmacy.id', 'pharmacy.name', 'pharmacy.adress']);
+        'pharmacy.id', 'pharmacy.name', 'pharmacy.adress', 'pharmacy.logoId', 'pharmacy.coverId']);
   }
 
   private serialize(order: Order) {
@@ -27,7 +28,7 @@ export default class CustomerOrdersRepository {
       voidedAt: order.voidedAt,
       voidReason: order.voidReason,
       pharmacy: order.pharmacy ? {
-        id: order.pharmacy.id,
+        ...pharmacyImages(order.pharmacy), id: order.pharmacy.id,
         name: order.pharmacy.name,
         address: order.pharmacy.adress,
       } : null,
@@ -49,11 +50,13 @@ export default class CustomerOrdersRepository {
       .andWhere('orders.id = :id', { id })
       .leftJoin('orders.items', 'item')
       .leftJoin('item.listing', 'listing')
+      .leftJoin('listing.product', 'catalogProduct')
       .addSelect(['item.id', 'item.amount', 'item.price', 'item.unitPrice',
-        'item.productName', 'listing.id'])
+        'item.productName', 'listing.id', 'catalogProduct.id'])
       .orderBy('item.id', 'ASC')
       .getOne();
     if (!order) return null;
+    const galleries = await productImages(order.items.flatMap(item => item.listing?.product?.id ? [item.listing.product.id] : []));
     return {
       ...this.serialize(order),
       items: order.items.map(item => ({
@@ -63,6 +66,7 @@ export default class CustomerOrdersRepository {
         price: item.listing ? item.unitPrice : item.price,
         productName: item.productName,
         listingId: item.listing?.id ?? null,
+        imageUrl: galleries.get(item.listing?.product?.id ?? '')?.[0]?.imageUrl ?? null,
       })),
     };
   }

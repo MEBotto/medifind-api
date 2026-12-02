@@ -1,3 +1,4 @@
+import { AuditLog } from '@/audit/models/AuditLog';
 import AppDataSource from '@/data-source';
 import { EntityManager } from 'typeorm';
 import { AppError } from '@/middleware/error.middleware';
@@ -43,6 +44,10 @@ async function publish(manager: EntityManager, id: string) {
 async function detach(manager: EntityManager, id: string) {
   await manager.update(MediaAsset, id, { state: 'deleting' });
 }
+async function audit(manager: EntityManager, actor: Actor, action: string, owner: string, id: string, values: Record<string, unknown>) {
+  await manager.save(AuditLog, { userId: actor.id, pharmacyId: actor.pharmacyId, action,
+    entityType: owner, entityId: id, newValues: values });
+}
 function serialize(row: ProductImage) {
   return { id: row.assetId, position: row.position,
     imageUrl: row.productId ? publicMediaPath(row.assetId) : privateMediaPath(row.assetId) };
@@ -65,6 +70,7 @@ export class CatalogMediaService {
       await publish(manager, assetId);
       const row = await repo.save({ assetId, productId: owner === 'product' ? id : null,
         requestId: owner === 'request' ? id : null, position });
+      await audit(manager, actor, 'MEDIA_IMAGE_ADDED', owner, id, { assetId });
       return serialize(row);
     });
   }
@@ -79,6 +85,7 @@ export class CatalogMediaService {
       for (let position = 0; position < remaining.length; position++) {
         if (remaining[position].position !== position) await repo.update(remaining[position].assetId, { position });
       }
+      await audit(manager, actor, 'MEDIA_IMAGE_REMOVED', owner, id, { assetId });
     });
     await media.tryCleanup(assetId);
   }
@@ -95,6 +102,7 @@ export class CatalogMediaService {
       const ordered = ids.map((assetId, position) => ({ assetId, position,
         productId: owner === 'product' ? id : null, requestId: owner === 'request' ? id : null }));
       if (ordered.length) await repo.insert(ordered);
+      await audit(manager, actor, 'MEDIA_IMAGE_REORDERED', owner, id, { imageIds: ids });
       return ordered.map(row => serialize(row as ProductImage));
     });
   }
@@ -108,7 +116,9 @@ export class CatalogMediaService {
       await publish(manager, assetId);
       await manager.delete(ProductImage, previous);
       const saved = await manager.save(ProductImage, { assetId, productId: row.productId, requestId: row.requestId, position: row.position });
-      await detach(manager, previous); return serialize(saved);
+      await detach(manager, previous);
+      await audit(manager, actor, 'MEDIA_IMAGE_REPLACED', owner, id, { assetId, previous });
+      return serialize(saved);
     });
     await media.tryCleanup(previous); return result;
   }
@@ -127,6 +137,7 @@ export class CatalogMediaService {
       if (assetId) await publish(manager, assetId);
       await manager.update(Pharmacy, id, { [field]: assetId });
       if (pharmacy[field]) await detach(manager, pharmacy[field]!);
+      await audit(manager, actor, 'MEDIA_PHARMACY_UPDATED', 'Pharmacy', id, { slot, assetId });
       return pharmacy[field];
     });
     if (previous) await media.tryCleanup(previous);

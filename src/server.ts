@@ -1,3 +1,4 @@
+import { startMediaCleanup } from '@/media/services/MediaCleanupScheduler';
 import { getJwtSecret } from '@/utils/jwt-secret';
 import 'dotenv/config';
 import 'reflect-metadata';
@@ -10,6 +11,7 @@ import { startNotificationStream, stopNotificationStream } from '@/notifications
 const PORT = process.env.PORT || 3000;
 
 let server: Server;
+let stopMediaCleanup: (() => Promise<void>) | undefined;
 
 // Inicialización de la base de datos y servidor
 const startServer = async () => {
@@ -17,6 +19,7 @@ const startServer = async () => {
     getJwtSecret();
     await initializeDatabase();
     await startNotificationStream();
+    stopMediaCleanup = startMediaCleanup();
 
     server = app.listen(PORT, () => {
       logger.info(`Servidor corriendo en el puerto ${PORT}`);
@@ -34,7 +37,7 @@ const gracefulShutdown = async () => {
   if (server) {
     server.close(() => {
       logger.info('Servidor HTTP cerrado');
-      stopNotificationStream()
+      Promise.all([stopNotificationStream(), stopMediaCleanup?.()])
         .then(() => AppDataSource.destroy())
         .then(() => {
           logger.info('Conexión a la base de datos cerrada');

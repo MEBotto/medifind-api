@@ -20,12 +20,12 @@ export class S3StorageProvider implements StorageProvider {
       if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('S3 requires HTTPS except on loopback');
     }
   }
-  static fromEnv(): S3StorageProvider {
+  static fromEnv(prefix = 'S3'): S3StorageProvider {
     return new S3StorageProvider({
-      bucket: requiredEnv('S3_BUCKET'), region: requiredEnv('S3_REGION'),
-      accessKeyId: requiredEnv('S3_ACCESS_KEY_ID'), secretAccessKey: requiredEnv('S3_SECRET_ACCESS_KEY'),
-      endpoint: process.env.S3_ENDPOINT || undefined, sessionToken: process.env.S3_SESSION_TOKEN || undefined,
-      forcePathStyle: process.env.S3_FORCE_PATH_STYLE === undefined ? undefined : process.env.S3_FORCE_PATH_STYLE === 'true',
+      bucket: requiredEnv(prefix + '_BUCKET'), region: process.env[prefix + '_REGION'] || (prefix === 'R2' ? 'auto' : requiredEnv(prefix + '_REGION')),
+      accessKeyId: requiredEnv(prefix + '_ACCESS_KEY_ID'), secretAccessKey: requiredEnv(prefix + '_SECRET_ACCESS_KEY'),
+      endpoint: prefix === 'S3' ? process.env.S3_ENDPOINT || undefined : requiredEnv(prefix + '_ENDPOINT'), sessionToken: process.env[prefix + '_SESSION_TOKEN'] || undefined,
+      forcePathStyle: process.env[prefix + '_FORCE_PATH_STYLE'] === undefined ? undefined : process.env[prefix + '_FORCE_PATH_STYLE'] === 'true',
     });
   }
   private async send(method: string, key: string, buffer?: Buffer, contentType?: string): Promise<Response> {
