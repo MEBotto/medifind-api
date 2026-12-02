@@ -130,7 +130,7 @@ export class PublicCatalogService {
     const { pharmacy } = listing;
     const galleries = await productImages([listing.product.id]);
     return {
-      listingId: listing.id, product: listing.product, price: listing.price,
+      listingId: listing.id, product: presentProduct(listing.product, galleries), price: listing.price,
       available: listing.quantity > 0, updatedAt: listing.updatedAt,
       pharmacy: { ...pharmacyImages(pharmacy), id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
         lat: pharmacy.lat, lng: pharmacy.lng, phone: pharmacy.phone, weeklyHours: pharmacy.weeklyHours },

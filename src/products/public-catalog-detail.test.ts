@@ -36,6 +36,17 @@ describe('Public catalog detail', () => {
     expect(response.body).not.toHaveProperty('quantity');
     expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id, active: true } }));
   });
+  it('returns the gallery and primary image in a listing detail', async () => {
+    findOne.mockResolvedValue(listing);
+    const assetId = '123e4567-e89b-42d3-a456-426614174001';
+    jest.mocked(AppDataSource.manager.query).mockResolvedValueOnce([{ productId: id, assetId, position: 0 }]);
+    const response = await request(app).get('/catalog/listings/' + id);
+    expect(response.status).toBe(200);
+    expect(response.body.product).toMatchObject({
+      imageUrl: '/api/media/public/' + assetId,
+      images: [{ id: assetId, position: 0, imageUrl: '/api/media/public/' + assetId }],
+    });
+  });
   it('returns active out-of-stock listings and rejects missing listings', async () => {
     findOne.mockResolvedValueOnce({ ...listing, quantity: 0 }).mockResolvedValueOnce(null);
     const response = await request(app).get('/catalog/listings/' + id);
