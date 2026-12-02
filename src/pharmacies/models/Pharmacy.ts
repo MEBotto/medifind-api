@@ -1,12 +1,27 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, OneToMany, Index } from 'typeorm';
 import { Shift } from '../../shifts/models/Shift';
 import { Product } from '../../products/models/Product';
 import { User } from '../../users/models/User';
 
+import { MediaAsset } from '@/media/models/MediaAsset';
+
 @Entity('pharmacies')
+@Index('UQ_pharmacies_logo', ['logoId'], { unique: true })
+@Index('UQ_pharmacies_cover', ['coverId'], { unique: true })
 export class Pharmacy {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  @Column('uuid', { nullable: true })
+  logoId: string | null;
+  @ManyToOne(() => MediaAsset, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'logoId', foreignKeyConstraintName: 'FK_pharmacies_logo' })
+  logo: MediaAsset | null;
+  @Column('uuid', { nullable: true })
+  coverId: string | null;
+  @ManyToOne(() => MediaAsset, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'coverId', foreignKeyConstraintName: 'FK_pharmacies_cover' })
+  cover: MediaAsset | null;
 
   @Column({ nullable: true })
   name: string;

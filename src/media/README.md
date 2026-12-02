@@ -16,10 +16,16 @@ public web root. Back up the database and media directory together.
   In React fetch with bearer authorization, convert to Blob and use an object URL;
   revoke object URLs on replacement/unmount. Never put tokens in image URLs.
 
-The other image presets are ready for future product and pharmacy endpoints.
+## Product and pharmacy media
+
+- Admin: GET/POST /api/catalog/:id/images; PUT /api/catalog/:id/images/order with JSON {imageIds: [...]}; PUT/DELETE /api/catalog/:id/images/:assetId.
+- Admin or pharmacist of the requesting pharmacy: same operations under /api/catalog-requests/:id/images for pending product requests. Approval transfers associations atomically; rejection detaches images for cleanup. Up to eight images; lowest position is primary.
+- Admin or assigned pharmacist: PUT/DELETE /api/pharmacys/:pharmacyId/logo and /cover. Uploads use raw binary, same allowed types as avatars, with category-specific limits.
+- GET /api/media/public/:id serves only referenced ready catalog/pharmacy assets; private request images use authenticated GET /api/media/:id. Public cache TTL is five minutes.
+- Cleanup covers all categories. Run npm run media:cleanup periodically.
 Metadata is staged before storing bytes; a locked transaction publishes an avatar
 and detaches the old one. Old objects are deleted after commit. Failed uploads,
-failed deletions and avatars of deleted accounts are recoverable with
+failed deletions and media of deleted accounts or catalog entities are recoverable with
 npm run media:cleanup (up to 500 candidates per run). Staged uploads are eligible
 after 24 hours. Run periodically from a scheduler in a deployment.
 Do not expose the storage directory via static serving or wipe its contents while

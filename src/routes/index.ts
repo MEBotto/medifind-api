@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import catalogMediaRoutes from '@/media/routes/catalog-media.routes';
 import mediaRoutes from '@/media/routes/media.routes';
 import userRoutes from '@/users/routes/users.routes';
 import notificationRoutes from '@/notifications/routes/notifications.routes';
@@ -30,6 +31,7 @@ import publicPharmacyRoutes from '@/pharmacies/routes/public-pharmacies.routes';
 import cartRoutes from '@/cart/routes/cart.routes';
 
 const router = Router();
+router.use(catalogMediaRoutes);
 
 // Rutas principales
 router.use('/auth', authRoutes);
