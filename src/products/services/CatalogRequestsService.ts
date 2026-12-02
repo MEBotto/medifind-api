@@ -147,6 +147,8 @@ export class CatalogRequestsService {
             laboratory: laboratoryId ? { id: laboratoryId } as Laboratory : null,
             category: productData.categoryId ? { id: productData.categoryId } as Category : null,
           }));
+          // Promote approved request images atomically with the catalog product.
+          await manager.query('UPDATE "product_images" SET "productId" = $1, "requestId" = NULL WHERE "requestId" = $2', [createdProduct.id, request.id]);
           // The requesting pharmacy receives a private, inactive draft listing.
           // Price and stock must be configured before public availability.
           const requestPharmacy = await manager.getRepository(CatalogRequest).findOne({
@@ -159,6 +161,8 @@ export class CatalogRequestsService {
         }
         request.status = CatalogRequestStatus.APPROVED;
       } else {
+        await manager.query(`UPDATE "media_assets" SET "state" = 'deleting' WHERE "id" IN (SELECT "assetId" FROM "product_images" WHERE "requestId" = $1)`, [request.id]);
+        await manager.query('DELETE FROM "product_images" WHERE "requestId" = $1', [request.id]);
         request.status = CatalogRequestStatus.REJECTED;
         request.rejectionReason = data.reason;
       }

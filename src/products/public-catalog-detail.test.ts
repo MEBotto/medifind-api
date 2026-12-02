@@ -16,6 +16,7 @@ app.use((error: { statusCode?: number }, _req: express.Request, res: express.Res
 
 beforeEach(() => {
   findOne.mockReset();
+  jest.spyOn(AppDataSource.manager, 'query').mockResolvedValue([]);
   jest.spyOn(AppDataSource, 'getRepository').mockReturnValue({ findOne } as unknown as ReturnType<typeof AppDataSource.getRepository>);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -25,7 +26,7 @@ describe('Public catalog detail', () => {
     findOne.mockResolvedValue(product);
     const response = await request(app).get('/catalog/' + id);
     expect(response.status).toBe(200);
-    expect(response.body).toEqual(product);
+    expect(response.body).toEqual({ ...product, imageUrl: null, images: [] });
   });
   it('returns a pharmacy listing without exposing stock', async () => {
     findOne.mockResolvedValue(listing);

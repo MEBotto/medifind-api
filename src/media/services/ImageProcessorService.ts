@@ -15,6 +15,10 @@ export async function processImage(input: Buffer, category: ImageCategory) {
     throw new AppError(413, 'Image exceeds the size limit', undefined, 'MEDIA_TOO_LARGE');
   }
   try {
+    const jpeg = input.length >= 3 && input[0] === 0xff && input[1] === 0xd8 && input[2] === 0xff;
+    const png = input.length >= 8 && input.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+    const webp = input.length >= 12 && input.toString('ascii', 0, 4) === 'RIFF' && input.toString('ascii', 8, 12) === 'WEBP';
+    if (!jpeg && !png && !webp) throw new Error('Unsupported signature');
     const image = sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'warning' });
     const metadata = await image.metadata();
     if (!metadata.format || !FORMATS.has(metadata.format) || (metadata.pages ?? 1) > 1 ||

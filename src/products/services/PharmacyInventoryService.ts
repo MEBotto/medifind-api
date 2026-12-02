@@ -1,3 +1,4 @@
+import { productImages, presentProduct } from '@/media/services/MediaPresentation';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { AuditLog } from '@/audit/models/AuditLog';
@@ -10,12 +11,14 @@ import { ProductActor, resolveProductPharmacy } from './ProductsService';
 export class PharmacyInventoryService {
   async list(actor: ProductActor, requestedPharmacyId?: string): Promise<PharmacyProduct[]> {
     const pharmacyId = resolveProductPharmacy(actor, requestedPharmacyId);
-    return AppDataSource.getRepository(PharmacyProduct).find({
+    const listings = await AppDataSource.getRepository(PharmacyProduct).find({
       where: { pharmacy: { id: pharmacyId } },
       relations: { product: { laboratory: true, category: true } },
       order: { updatedAt: 'DESC' },
       take: 500,
     });
+    const galleries = await productImages(listings.map(listing => listing.product.id));
+    return listings.map(listing => ({ ...listing, product: presentProduct(listing.product, galleries) }));
   }
 
   async catalog(search?: string): Promise<CatalogProduct[]> {
@@ -25,7 +28,9 @@ export class PharmacyInventoryService {
       .leftJoinAndSelect('product.category', 'category')
       .orderBy('product.name', 'ASC').take(100);
     if (search?.trim()) query.where('product.name ILIKE :search', { search: `%${search.trim().replace(/[\\%_]/g, '\\$&')}%` });
-    return query.getMany();
+    const products = await query.getMany();
+    const galleries = await productImages(products.map(product => product.id));
+    return products.map(product => presentProduct(product, galleries));
   }
 
   async add(data: AddInventoryDTO, actor: ProductActor): Promise<PharmacyProduct> {

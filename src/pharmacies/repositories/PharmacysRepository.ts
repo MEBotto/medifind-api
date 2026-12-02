@@ -175,15 +175,20 @@ class PharmacysRepository {
 
   async update(id: string, data: UpdatePharmacyDTO): Promise<Pharmacy> {
     try {
-      const entity = await this.findById(id);
-      if (!entity) {
-        throw new AppError(404, 'Pharmacy no encontrado');
-      }
-
       const { idShift, ...fields } = data;
-      Object.assign(entity, fields);
-      if (idShift !== undefined) entity.shift = await this.resolveShift(idShift);
-      return await this.ormRepository.save(entity);
+      const shift = idShift === undefined ? undefined : await this.resolveShift(idShift);
+      return await AppDataSource.transaction(async manager => {
+        const repo = manager.getRepository(Pharmacy);
+        const entity = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+        if (!entity) throw new AppError(404, 'Pharmacy no encontrado');
+        // Read the current entity under the same row lock used by media updates.
+        // The DTO deliberately permits null coordinates and other nullable columns;
+        // save the entity rather than passing that DTO to TypeORM's update type.
+        Object.assign(entity, fields);
+        if (idShift !== undefined) entity.shift = shift ?? null;
+        await repo.save(entity);
+        return repo.findOneOrFail({ where: { id }, relations: { shift: true } });
+      });
     } catch (error) {
       if (error instanceof AppError) throw error;
       logger.error(`Error al actualizar Pharmacy ${id}:`, error);

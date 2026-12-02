@@ -1,3 +1,4 @@
+import { productImages } from '@/media/services/MediaPresentation';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { Order, OrderState } from '../models/Order';
@@ -24,10 +25,14 @@ export default class PharmacyOrdersService {
     const order = await this.query(pharmacyId).andWhere('orders.id = :id', { id })
       .leftJoin('orders.items', 'item')
       .leftJoin('item.listing', 'listing')
-      .addSelect(['item.id', 'item.amount', 'item.unitPrice', 'item.productName', 'listing.id'])
+      .leftJoin('listing.product', 'catalogProduct')
+      .addSelect(['item.id', 'item.amount', 'item.unitPrice', 'item.productName', 'listing.id', 'catalogProduct.id'])
       .getOne();
     if (!order) throw new AppError(404, 'Order not found');
-    return { ...order, estimatedTotal: order.checkoutTotal, items: order.items.map(item => ({ ...item, estimatedUnitPrice: item.unitPrice })) };
+    const galleries = await productImages(order.items.flatMap(item => item.listing?.product?.id ? [item.listing.product.id] : []));
+    return { ...order, estimatedTotal: order.checkoutTotal, items: order.items.map(item => ({
+      ...item, estimatedUnitPrice: item.unitPrice, imageUrl: galleries.get(item.listing?.product?.id ?? '')?.[0]?.imageUrl ?? null,
+    })) };
   }
 
   async transition(pharmacyId: string, id: string, state: OrderState) {

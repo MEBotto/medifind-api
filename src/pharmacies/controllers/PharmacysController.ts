@@ -1,3 +1,4 @@
+import { pharmacyImages } from '@/media/services/MediaPresentation';
 import { Request, Response } from 'express';
 import { AuthRequest } from '@/middleware/auth.middleware';
 import PharmacysService from '../services/PharmacysService';
@@ -14,7 +15,7 @@ class PharmacysController {
     try {
       const data = req.body as CreatePharmacyDTO;
       const entity = await this.pharmacysService.createPharmacy(data);
-      sendCreated(res, entity, 'Pharmacy creado exitosamente');
+      sendCreated(res, { ...entity, ...pharmacyImages(entity) }, 'Pharmacy creado exitosamente');
     } catch (error) {
       if (error instanceof AppError) {
         sendError(res, error.message, error.statusCode, error.validationErrors);
@@ -29,7 +30,7 @@ class PharmacysController {
     try {
       const { id } = req.params;
       const entity = await this.pharmacysService.getPharmacyById(id);
-      sendSuccess(res, entity);
+      sendSuccess(res, { ...entity, ...pharmacyImages(entity) });
     } catch (error) {
       if (error instanceof AppError) {
         sendError(res, error.message, error.statusCode);
@@ -52,7 +53,7 @@ class PharmacysController {
         return;
       }
       const result = await this.pharmacysService.getAllPharmacys(parsed.data, req.user.id);
-      sendSuccess(res, result);
+      sendSuccess(res, { ...result, data: result.data.map(pharmacy => ({ ...pharmacy, ...pharmacyImages(pharmacy) })) });
     } catch (error) {
       if (error instanceof AppError) {
         sendError(res, error.message, error.statusCode);
@@ -68,7 +69,7 @@ class PharmacysController {
       const { id } = req.params;
       const data = req.body as UpdatePharmacyDTO;
       const entity = await this.pharmacysService.updatePharmacy(id, data);
-      sendSuccess(res, entity, 'Pharmacy actualizado exitosamente');
+      sendSuccess(res, { ...entity, ...pharmacyImages(entity) }, 'Pharmacy actualizado exitosamente');
     } catch (error) {
       if (error instanceof AppError) {
         sendError(res, error.message, error.statusCode);
