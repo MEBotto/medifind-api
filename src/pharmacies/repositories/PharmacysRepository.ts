@@ -181,9 +181,12 @@ class PharmacysRepository {
         const repo = manager.getRepository(Pharmacy);
         const entity = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
         if (!entity) throw new AppError(404, 'Pharmacy no encontrado');
-        // Update only validated business fields so a concurrent branding update is not undone.
-        const patch = { ...fields, ...(idShift !== undefined ? { shift } : {}) };
-        if (Object.keys(patch).length) await repo.update(id, patch);
+        // Read the current entity under the same row lock used by media updates.
+        // The DTO deliberately permits null coordinates and other nullable columns;
+        // save the entity rather than passing that DTO to TypeORM's update type.
+        Object.assign(entity, fields);
+        if (idShift !== undefined) entity.shift = shift ?? null;
+        await repo.save(entity);
         return repo.findOneOrFail({ where: { id }, relations: { shift: true } });
       });
     } catch (error) {
