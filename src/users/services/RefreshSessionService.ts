@@ -19,14 +19,21 @@ export class RefreshSessionService {
     });
     return { token, expiresAt };
   }
-  async create(userId: string) {
+  async create(userId: string, expectedVersion = 0) {
     const expiresAt = new Date(Date.now() + duration('REFRESH_TOKEN_DAYS', 7, 90) * 86400000);
-    return AppDataSource.transaction(manager => this.issue(manager, userId, randomUUID(), expiresAt));
+    return AppDataSource.transaction(async manager => {
+      const user = await manager.getRepository(User).findOne({ where: { id: userId }, lock: { mode: 'pessimistic_write' } });
+      if (!user || user.credentialVersion !== expectedVersion) throw new AppError(401, 'Credentials changed');
+      return this.issue(manager, userId, randomUUID(), expiresAt);
+    });
   }
   private async lockFamily(manager: EntityManager, token: string) {
     const repo = manager.getRepository(RefreshSession);
     const found = await repo.findOneBy({ tokenHash: hashRefreshToken(token) });
     if (!found) return null;
+    // Account lock precedes family lock; password changes cannot race session issuance.
+    const user = await manager.getRepository(User).findOne({ where: { id: found.userId }, lock: { mode: 'pessimistic_write' } });
+    if (!user) return null;
     await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [found.familyId]);
     return repo.findOneBy({ id: found.id });
   }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import passwordRoutes from './password.routes';
 import profileRoutes from './profile.routes';
 import avatarRoutes from '@/media/routes/avatar.routes';
 import AppDataSource from '@/data-source';
@@ -25,6 +26,7 @@ const usersController = new UsersController(usersService);
 
 router.use(avatarRoutes);
 router.use(profileRoutes);
+router.use(passwordRoutes);
 
 // Las operaciones administrativas sobre usuarios requieren autenticación y rol Admin.
 // El perfil propio se gestiona exclusivamente mediante /me.

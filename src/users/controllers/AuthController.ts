@@ -15,7 +15,7 @@ class AuthController {
   constructor(private readonly usersService: UsersService, private readonly sessions = new RefreshSessionService()) {}
 
   private accessToken(user: Parameters<typeof toPublicUser>[0]) {
-    return jwt.sign({ id: user.id, email: user.email, role: user.role?.code ?? null }, getJwtSecret(), { expiresIn: duration('ACCESS_TOKEN_MINUTES', 15, 60) * 60 });
+    return jwt.sign({ id: user.id, email: user.email, role: user.role?.code ?? null, cv: user.credentialVersion ?? 0 }, getJwtSecret(), { expiresIn: duration('ACCESS_TOKEN_MINUTES', 15, 60) * 60 });
   }
 
   refresh = async (req: Request, res: Response): Promise<void> => {
@@ -45,7 +45,7 @@ class AuthController {
       const user = await this.usersService.registerCustomer(req.body as CreateUserDTO);
       // Never invent a role: missing roles are represented as null.
       const token = this.accessToken(user);
-      const session = await this.sessions.create(user.id);
+      const session = await this.sessions.create(user.id, user.credentialVersion ?? 0);
       setRefreshCookie(res, session.token, session.expiresAt);
       sendCreated(res, { user: toPublicUser(user), token }, 'User registered successfully', 'AUTH_REGISTER_SUCCESS');
     } catch (error) {
@@ -63,7 +63,7 @@ class AuthController {
       const { email, password } = req.body as LoginDTO;
       const user = await this.usersService.authenticateUser(email, password);
       const token = this.accessToken(user);
-      const session = await this.sessions.create(user.id);
+      const session = await this.sessions.create(user.id, user.credentialVersion ?? 0);
       setRefreshCookie(res, session.token, session.expiresAt);
       sendSuccess(res, { user: toPublicUser(user), token }, 'Login successful', undefined, 'AUTH_LOGIN_SUCCESS');
     } catch (error) {
