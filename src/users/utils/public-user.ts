@@ -6,4 +6,6 @@ export const toPublicUser = (user: User) => ({
   username: user.username,
   email: user.email,
   role: user.role?.code ?? null,
+  avatarId: user.avatarId ?? null,
+  avatarUrl: user.avatarId ? '/api/media/' + user.avatarId : null,
 });

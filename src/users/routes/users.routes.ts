@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import avatarRoutes from '@/media/routes/avatar.routes';
 import AppDataSource from '@/data-source';
 import { User } from '../models/User';
 import { toPublicUser } from '../utils/public-user';
@@ -21,6 +22,8 @@ const usersRepository = new UsersRepository();
 const usersService = new UsersService(usersRepository);
 const usersController = new UsersController(usersService);
 
+router.use(avatarRoutes);
+
 // Las operaciones administrativas sobre usuarios requieren autenticación y rol Admin.
 // El acceso al perfil propio se implementará mediante endpoints específicos (/me).
 router.use(authenticateJWT, requireRole('ADMIN'));
@@ -39,7 +42,7 @@ router.get('/', async (req, res, next) => {
     const query = AppDataSource.getRepository(User).createQueryBuilder('account')
       .leftJoinAndSelect('account.role', 'role')
       .leftJoinAndSelect('account.pharmacy', 'pharmacy')
-      .select(['account.id', 'account.username', 'account.email', 'role.id', 'role.code', 'pharmacy.id']);
+      .select(['account.id', 'account.username', 'account.email', 'account.avatarId', 'role.id', 'role.code', 'pharmacy.id']);
     if (search) query.andWhere('(strpos(lower(account.username), lower(:search)) > 0 OR strpos(lower(account.email), lower(:search)) > 0)', { search });
     if (role) query.andWhere('role.code = :role', { role });
     const [users, total] = await query.orderBy('account.username', 'ASC').addOrderBy('account.id', 'ASC')

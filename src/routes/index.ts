@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mediaRoutes from '@/media/routes/media.routes';
 import userRoutes from '@/users/routes/users.routes';
 import notificationRoutes from '@/notifications/routes/notifications.routes';
 import authRoutes from '@/users/routes/auth.routes';
@@ -33,6 +34,7 @@ const router = Router();
 // Rutas principales
 router.use('/auth', authRoutes);
 router.use('/users', userRoutes);
+router.use('/media', mediaRoutes);
 router.use('/notifications', notificationRoutes);
 
 // Domain Routes

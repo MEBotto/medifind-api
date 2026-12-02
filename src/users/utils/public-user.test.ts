@@ -16,6 +16,8 @@ describe('toPublicUser', () => {
       username: 'tester',
       email: 'tester@example.com',
       role: null,
+      avatarId: null,
+      avatarUrl: null,
     });
     expect(JSON.stringify(toPublicUser(user))).not.toContain('password');
     expect(JSON.stringify(toPublicUser(user))).not.toContain('private-customer');

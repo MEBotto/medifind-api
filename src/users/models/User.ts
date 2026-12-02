@@ -5,6 +5,7 @@ import {
   ManyToOne,
   JoinColumn,
   OneToMany,
+  Index,
 } from 'typeorm';
 import { Role } from '../../roles/models/Role';
 import { Person } from '../../customers/models/Person';
@@ -12,7 +13,10 @@ import { Pharmacy } from '../../pharmacies/models/Pharmacy';
 import { FavouritePharmacy } from './FavouritePharmacy';
 import { Customer } from '../../customers/models/Customer';
 
+import { MediaAsset } from '../../media/models/MediaAsset';
+
 @Entity('users')
+@Index('UQ_users_avatar', ['avatarId'], { unique: true })
 export class User {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -25,6 +29,13 @@ export class User {
 
   @Column()
   password: string;
+
+  @Column('uuid', { nullable: true })
+  avatarId: string | null;
+
+  @ManyToOne(() => MediaAsset, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'avatarId', foreignKeyConstraintName: 'FK_users_avatar' })
+  avatar: MediaAsset | null;
 
   @ManyToOne(() => Role, role => role.users)
   @JoinColumn({ name: 'idRole' })

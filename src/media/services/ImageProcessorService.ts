@@ -1,0 +1,34 @@
+import sharp from 'sharp';
+import { createHash } from 'node:crypto';
+import { IMAGE_PRESETS, ImageCategory } from '../config/image-presets';
+import { AppError } from '@/middleware/error.middleware';
+
+const MAX_PIXELS = 24_000_000;
+const FORMATS = new Set(['jpeg', 'png', 'webp']);
+
+export async function processImage(input: Buffer, category: ImageCategory) {
+  const preset = IMAGE_PRESETS[category];
+  if (!Buffer.isBuffer(input) || input.length === 0) {
+    throw new AppError(400, 'Image is required', undefined, 'MEDIA_IMAGE_REQUIRED');
+  }
+  if (input.length > preset.maxBytes) {
+    throw new AppError(413, 'Image exceeds the size limit', undefined, 'MEDIA_TOO_LARGE');
+  }
+  try {
+    const image = sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'warning' });
+    const metadata = await image.metadata();
+    if (!metadata.format || !FORMATS.has(metadata.format) || (metadata.pages ?? 1) > 1 ||
+        !metadata.width || !metadata.height || metadata.width * metadata.height > MAX_PIXELS) {
+      throw new Error('Unsupported or oversized image');
+    }
+    const { data, info } = await image.rotate().resize(preset.width, preset.height, {
+      fit: preset.fit, background: { r: 255, g: 255, b: 255, alpha: 1 },
+    }).webp({ quality: preset.quality }).toBuffer({ resolveWithObject: true });
+    return { buffer: data, width: info.width, height: info.height,
+      mimeType: 'image/webp', size: data.length,
+      checksum: createHash('sha256').update(data).digest('hex') };
+  } catch {
+    throw new AppError(422, 'Invalid or unsupported image; use a static JPEG, PNG or WebP',
+      undefined, 'MEDIA_INVALID_IMAGE');
+  }
+}

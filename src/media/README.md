@@ -1,15 +1,28 @@
-# Media storage foundation
+# Media storage
 
-The provider registry separates storage operations from business logic.
-Only the local adapter is currently implemented. S3/R2 and Cloudinary can be
-registered later. The adapter accepts already-normalized WebP bytes; it is
-not an upload endpoint or an image validator. Image processing, asset metadata
-and authorization must be implemented before exposing upload routes.
+Use STORAGE_PROVIDER=local and STORAGE_LOCAL_PATH=./uploads in development.
+Only the local provider is implemented; additional adapters can be registered.
+For Docker/VPS mount a private persistent application-owned volume outside the
+public web root. Back up the database and media directory together.
 
-For local development use STORAGE_PROVIDER=local and STORAGE_LOCAL_PATH=./uploads.
-For Docker/VPS mount a persistent application-owned directory, outside the
-public web root. Do not allow untrusted users or other processes to write there.
-Back up the volume together with the database. Never serve the directory
-directly before implementing access controls.
+## Avatar API
 
-Run npm test -- --runInBand src/media/providers/LocalStorageProvider.test.ts.
+- PUT /api/users/me/avatar: authenticated raw binary JPEG, PNG or WebP body,
+  Content-Type image/jpeg, image/png, image/webp or application/octet-stream.
+  Maximum 5 MiB. Sharp validates and normalizes to static 512x512 WebP.
+- DELETE /api/users/me/avatar: authenticated, idempotent.
+- GET /api/media/:id: authenticated owner only, private/no-store.
+- Auth responses include avatarId and avatarUrl (relative API path).
+  In React fetch with bearer authorization, convert to Blob and use an object URL;
+  revoke object URLs on replacement/unmount. Never put tokens in image URLs.
+
+The other image presets are ready for future product and pharmacy endpoints.
+Metadata is staged before storing bytes; a locked transaction publishes an avatar
+and detaches the old one. Old objects are deleted after commit. Failed uploads,
+failed deletions and avatars of deleted accounts are recoverable with
+npm run media:cleanup (up to 500 candidates per run). Staged uploads are eligible
+after 24 hours. Run periodically from a scheduler in a deployment.
+Do not expose the storage directory via static serving or wipe its contents while
+the database references them.
+
+Apply npm run migration:run after installing dependencies. Run npm test -- --runInBand.
