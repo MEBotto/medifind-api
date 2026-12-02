@@ -12,4 +12,7 @@ dist/
 
 # IDE
 .vscode/
-.idea/ 
+.idea/
+
+# Local media storage
+/uploads/
