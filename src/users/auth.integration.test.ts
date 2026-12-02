@@ -12,6 +12,9 @@ import jwt from 'jsonwebtoken';
 import { randomUUID } from 'crypto';
 import app from '@/app';
 import AppDataSource from '@/data-source';
+import { Customer } from '@/customers/models/Customer';
+import { InsurancePlan } from '@/customers/models/InsurancePlan';
+import { MedicalInsurance } from '@/customers/models/MedicalInsurance';
 import { Person } from '@/customers/models/Person';
 import { AuditLog } from '@/audit/models/AuditLog';
 import { User } from './models/User';
@@ -147,6 +150,42 @@ suite('Authentication API (isolated PostgreSQL)', () => {
     expect(JSON.stringify(log)).not.toContain('12345678');
     await request(app).patch('/api/users/me').set('Authorization', auth).send({ dni: null, phone: null }).expect(200);
     await request(app).patch('/api/users/me').set('Authorization', auth).send({ username: credentials.username }).expect(200);
+  });
+  it('manages self-reported coverage without creating duplicate customers or deleting the customer', async () => {
+    const auth = 'Bearer ' + token;
+    const insurers = AppDataSource.getRepository(MedicalInsurance);
+    const plans = AppDataSource.getRepository(InsurancePlan);
+    const customers = AppDataSource.getRepository(Customer);
+    const insurance = await insurers.save(insurers.create({ description: 'Test coverage ' + suffix }));
+    const active = await plans.save(plans.create({ description: 'Active plan', active: true, medicalInsurance: insurance }));
+    const inactive = await plans.save(plans.create({ description: 'Inactive plan', active: false, medicalInsurance: insurance }));
+    const path = '/api/users/me/coverage';
+    try {
+      await request(app).get(path).expect(401);
+      const before = await request(app).get(path).set('Authorization', auth).expect(200);
+      expect(before.body.data).toBeNull();
+      const options = await request(app).get(path + '/options').set('Authorization', auth).expect(200);
+      expect(options.body.data.find((item: { id: string }) => item.id === insurance.id).plans).toEqual([{ id: active.id, name: active.description }]);
+      await request(app).post('/api/medicalinsurances').set('Authorization', auth).send({ description: 'Forbidden' }).expect(403);
+      await request(app).put(path).set('Authorization', auth).send({ insurancePlanId: inactive.id, membershipNumber: null }).expect(422);
+      await request(app).put(path).set('Authorization', auth).send({ insurancePlanId: active.id, membershipNumber: null, userId: randomUUID() }).expect(400);
+      const saved = await request(app).put(path).set('Authorization', auth)
+        .send({ insurancePlanId: active.id, membershipNumber: '00123-4' }).expect(200);
+      expect(saved.body.data).toMatchObject({ insurancePlanId: active.id, insuranceId: insurance.id, membershipNumber: '00123-4' });
+      const original = await customers.findOneByOrFail({ user: { id: userId } });
+      await request(app).put(path).set('Authorization', auth).send({ insurancePlanId: active.id, membershipNumber: '00999' }).expect(200);
+      expect(await customers.countBy({ user: { id: userId } })).toBe(1);
+      expect((await request(app).get(path).set('Authorization', auth).expect(200)).body.data.membershipNumber).toBe('00999');
+      await request(app).delete(path).set('Authorization', auth).expect(200);
+      await request(app).delete(path).set('Authorization', auth).expect(200);
+      expect((await request(app).get(path).set('Authorization', auth).expect(200)).body.data).toBeNull();
+      expect((await customers.findOneByOrFail({ user: { id: userId } })).id).toBe(original.id);
+    } finally {
+      await customers.delete({ user: { id: userId } });
+      await plans.delete(active.id);
+      await plans.delete(inactive.id);
+      await insurers.delete(insurance.id);
+    }
   });
   it('uploads, replaces, privately serves and removes avatars', async () => {
     const root = await mkdtemp(join(tmpdir(), 'medifind-avatar-test-'));
