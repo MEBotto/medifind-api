@@ -12,6 +12,8 @@ import jwt from 'jsonwebtoken';
 import { randomUUID } from 'crypto';
 import app from '@/app';
 import AppDataSource from '@/data-source';
+import { Person } from '@/customers/models/Person';
+import { AuditLog } from '@/audit/models/AuditLog';
 import { User } from './models/User';
 import { Role } from '@/roles/models/Role';
 import { DEFAULT_ROLES } from '@/roles/constants/role-codes';
@@ -56,9 +58,9 @@ suite('Authentication API (isolated PostgreSQL)', () => {
     if (!AppDataSource.isInitialized) return;
 
     try {
-      await AppDataSource.getRepository(User).delete({
-        email: credentials.email,
-      });
+      const user = await AppDataSource.getRepository(User).findOne({ where: { email: credentials.email }, relations: { person: true } });
+      await AppDataSource.getRepository(User).delete({ email: credentials.email });
+      if (user?.person) await AppDataSource.getRepository(Person).delete(user.person.id);
     } finally {
       await AppDataSource.destroy();
     }
@@ -126,6 +128,25 @@ suite('Authentication API (isolated PostgreSQL)', () => {
       .set('Authorization', `Bearer ${token}`);
 
     expect(response.status).toBe(403);
+  });
+  it('persists registration names and allows only authenticated self-profile updates', async () => {
+    const auth = 'Bearer ' + token;
+    const me = await request(app).get('/api/auth/me').set('Authorization', auth).expect(200);
+    expect(me.body.data).toMatchObject({ firstName: credentials.firstName, lastName: credentials.lastName, dni: null, phone: null });
+    expect(me.body.data.password).toBeUndefined();
+    await request(app).patch('/api/users/me').send({ username: 'blocked' }).expect(401);
+    await request(app).patch('/api/users/me').set('Authorization', auth).send({ firstName: 'Changed', role: 'ADMIN' }).expect(400);
+    await request(app).patch('/api/users/me').set('Authorization', auth).send({ email: 'other@example.test' }).expect(400);
+    await request(app).get('/api/persons').set('Authorization', auth).expect(403);
+    const updated = await request(app).patch('/api/users/me').set('Authorization', auth)
+      .send({ username: 'updated_' + suffix, firstName: 'Updated', lastName: 'Customer', dni: '12345678', phone: '+54 341 5551234' }).expect(200);
+    expect(updated.body.data).toMatchObject({ username: 'updated_' + suffix, firstName: 'Updated', lastName: 'Customer', dni: '12345678', phone: '+54 341 5551234', role: 'CUSTOMER', email: credentials.email });
+    expect((await request(app).get('/api/auth/me').set('Authorization', auth).expect(200)).body.data).toEqual(updated.body.data);
+    const log = await AppDataSource.getRepository(AuditLog).findOneByOrFail({ entityId: userId, action: 'MY_PROFILE_UPDATED' });
+    expect(log.metadata).toMatchObject({ changedFields: expect.arrayContaining(['username', 'firstName', 'lastName', 'dni', 'phone']) });
+    expect(JSON.stringify(log)).not.toContain('12345678');
+    await request(app).patch('/api/users/me').set('Authorization', auth).send({ dni: null, phone: null }).expect(200);
+    await request(app).patch('/api/users/me').set('Authorization', auth).send({ username: credentials.username }).expect(200);
   });
   it('uploads, replaces, privately serves and removes avatars', async () => {
     const root = await mkdtemp(join(tmpdir(), 'medifind-avatar-test-'));

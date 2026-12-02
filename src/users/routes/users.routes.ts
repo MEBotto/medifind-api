@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import profileRoutes from './profile.routes';
 import avatarRoutes from '@/media/routes/avatar.routes';
 import AppDataSource from '@/data-source';
 import { User } from '../models/User';
@@ -23,9 +24,10 @@ const usersService = new UsersService(usersRepository);
 const usersController = new UsersController(usersService);
 
 router.use(avatarRoutes);
+router.use(profileRoutes);
 
 // Las operaciones administrativas sobre usuarios requieren autenticación y rol Admin.
-// El acceso al perfil propio se implementará mediante endpoints específicos (/me).
+// El perfil propio se gestiona exclusivamente mediante /me.
 router.use(authenticateJWT, requireRole('ADMIN'));
 
 router.post('/', validate(AdminCreateUserSchema), createAdminUser);

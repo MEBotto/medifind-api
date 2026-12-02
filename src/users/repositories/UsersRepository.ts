@@ -5,6 +5,7 @@ import { CreateUserDTO, UpdateUserDTO } from '../dtos/user.dto';
 import { AppError } from '@/middleware/error.middleware';
 import { logger } from '@/utils/logger';
 import bcrypt from 'bcrypt';
+import { Person } from '@/customers/models/Person';
 import { Role } from '@/roles/models/Role';
 
 class UsersRepository {
@@ -16,8 +17,13 @@ class UsersRepository {
 
   async create(userData: CreateUserDTO & { role?: Role; pharmacy?: import('@/pharmacies/models/Pharmacy').Pharmacy | null }): Promise<User> {
     try {
-      const user = this.ormRepository.create(userData);
-      return await this.ormRepository.save(user);
+      return await AppDataSource.transaction(async manager => {
+        const { firstName, lastName, ...account } = userData;
+        const people = manager.getRepository(Person);
+        const person = await people.save(people.create({ name: firstName, surname: lastName }));
+        const users = manager.getRepository(User);
+        return users.save(users.create({ ...account, person }));
+      });
     } catch (error) {
       logger.error('Failed to create user:', error);
       throw new AppError(500, 'Failed to create user');

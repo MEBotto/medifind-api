@@ -16,6 +16,9 @@ export class Person {
   @Column({ type: 'int', nullable: true })
   identification: number;
 
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  phone: string | null;
+
   @OneToMany(() => Customer, customer => customer.person)
   customers: Customer[];
 
