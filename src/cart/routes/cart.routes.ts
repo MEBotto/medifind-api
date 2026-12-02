@@ -29,6 +29,16 @@ router.post('/merge', async (req: AuthRequest, res, next) => {
   } catch (error) { next(error); }
 });
 
+router.post('/items/:listingId/increment', async (req: AuthRequest, res, next) => {
+  try {
+    const id = CartListingIdSchema.safeParse(req.params.listingId);
+    const key = CartListingIdSchema.safeParse(req.get('Idempotency-Key'));
+    const body = CartQuantitySchema.safeParse(req.body);
+    if (!id.success || !key.success || !body.success) throw new AppError(400, 'Invalid cart increment');
+    sendSuccess(res, await service.increment(req.user!.id, id.data, body.data.quantity, key.data));
+  } catch (error) { next(error); }
+});
+
 router.put('/items/:listingId', async (req: AuthRequest, res, next) => {
   try {
     const id = CartListingIdSchema.safeParse(req.params.listingId);

@@ -60,6 +60,38 @@ export default class CartService {
     });
   }
 
+  async increment(userId: string, listingId: string, quantity: number, key: string) {
+    const hash = createHash('sha256').update(JSON.stringify({ listingId, quantity })).digest('hex');
+    const outcome = await AppDataSource.transaction('READ COMMITTED', async manager => {
+      const accounts = await manager.query('SELECT "id" FROM "users" WHERE "id" = $1 FOR NO KEY UPDATE', [userId]);
+      if (!accounts.length) throw new AppError(401, 'Account no longer available');
+      const [record] = await manager.query(
+        'SELECT "requestHash", "rejection" FROM "cart_increment_idempotency" WHERE "userId" = $1 AND "key" = $2',
+        [userId, key],
+      );
+      if (record) {
+        if (record.requestHash !== hash) throw new AppError(409, 'Idempotency key already used for a different increment', undefined, 'CART_INCREMENT_CONFLICT');
+        return { rejection: record.rejection as string | null, snapshot: await this.snapshot(manager, userId) };
+      }
+      const repo = manager.getRepository(CartItem);
+      const existing = await repo.findOneBy({ userId, listingId });
+      const listing = await manager.getRepository(PharmacyProduct).findOneBy({ id: listingId });
+      const total = (existing?.quantity ?? 0) + quantity;
+      let rejection: string | null = null;
+      if (!listing?.active || listing.quantity < total) rejection = 'Listing unavailable or insufficient stock';
+      else if (total > 999) rejection = 'Maximum quantity exceeded';
+      else if (!existing && await repo.countBy({ userId }) >= MAX_CART_ITEMS) rejection = 'Cart cannot contain more than 100 listings';
+      if (!rejection) await repo.save(repo.create({ userId, listingId, quantity: total }));
+      await manager.query(
+        'INSERT INTO "cart_increment_idempotency" ("userId", "key", "requestHash", "rejection") VALUES ($1, $2, $3, $4)',
+        [userId, key, hash, rejection],
+      );
+      return { rejection, snapshot: await this.snapshot(manager, userId) };
+    });
+    if (outcome.rejection) throw new AppError(409, outcome.rejection, undefined, 'CART_INCREMENT_REJECTED');
+    return outcome.snapshot;
+  }
+
   async merge(userId: string, key: string, input: CartMergeDTO) {
     const items = [...input.items].sort((a, b) => a.listingId.localeCompare(b.listingId));
     const hash = createHash('sha256').update(JSON.stringify(items)).digest('hex');

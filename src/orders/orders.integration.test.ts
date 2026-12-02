@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import CartService from '@/cart/services/CartService';
 import { CartMergeIdempotency1800000004000 } from '@/migrations/1800000004000-CartMergeIdempotency';
+import { CartIncrementIdempotency1800000005000 } from '@/migrations/1800000005000-CartIncrementIdempotency';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import app from '@/app';
@@ -30,6 +31,7 @@ suite('Reservations (isolated PostgreSQL)', () => {
   let createdRole = false;
   let createdTable = false;
   let createdMergeTable = false;
+  let createdIncrementTable = false;
   const cart = new CartService();
   const input = (quantity: number) => [{ pharmacyId: pharmacy.id, items: [{ listingId: listing.id, quantity }] }];
   const stock = async () => (await AppDataSource.getRepository(PharmacyProduct).findOneByOrFail({ id: listing.id })).quantity;
@@ -46,6 +48,10 @@ suite('Reservations (isolated PostgreSQL)', () => {
       if (!(await runner.hasTable('cart_merge_idempotency'))) {
         await new CartMergeIdempotency1800000004000().up(runner);
         createdMergeTable = true;
+      }
+      if (!(await runner.hasTable('cart_increment_idempotency'))) {
+        await new CartIncrementIdempotency1800000005000().up(runner);
+        createdIncrementTable = true;
       }
     } finally { await runner.release(); }
     const roles = AppDataSource.getRepository(Role);
@@ -88,6 +94,7 @@ suite('Reservations (isolated PostgreSQL)', () => {
       if (pharmacy) await AppDataSource.getRepository(Pharmacy).delete(pharmacy.id);
       if (createdRole) await AppDataSource.getRepository(Role).delete(role.id);
       if (createdTable) await AppDataSource.query('DROP TABLE "checkout_idempotency"');
+      if (createdIncrementTable) await AppDataSource.query('DROP TABLE "cart_increment_idempotency"');
       if (createdMergeTable) await AppDataSource.query('DROP TABLE "cart_merge_idempotency"');
     } finally { await AppDataSource.destroy(); }
   });
@@ -148,6 +155,27 @@ suite('Reservations (isolated PostgreSQL)', () => {
     await expect(cart.merge(user.id, key, { items: [{ listingId: listing.id, quantity: 1 }] })).rejects.toThrow();
     await cart.clear(user.id);
     await cart.clear(other.id);
+  });
+
+  it('increments atomically and persists successful and rejected retries', async () => {
+    await cart.setQuantity(user.id, listing.id, 2);
+    const key = randomUUID();
+    const rejected = randomUUID();
+    try {
+      await Promise.all([
+        cart.increment(user.id, listing.id, 1, key),
+        cart.increment(user.id, listing.id, 1, key),
+        cart.increment(user.id, listing.id, 1, randomUUID()),
+      ]);
+      expect((await cart.get(user.id)).items[0].quantity).toBe(4);
+      await expect(cart.increment(user.id, listing.id, 2, key)).rejects.toMatchObject({ code: 'CART_INCREMENT_CONFLICT' });
+      await expect(cart.increment(user.id, listing.id, 7, rejected)).rejects.toMatchObject({ code: 'CART_INCREMENT_REJECTED' });
+      await cart.clear(user.id);
+      await expect(cart.increment(user.id, listing.id, 7, rejected)).rejects.toMatchObject({ code: 'CART_INCREMENT_REJECTED' });
+      await cart.increment(user.id, listing.id, 1, key);
+      expect((await cart.get(user.id)).items).toHaveLength(0);
+      expect(await stock()).toBe(10);
+    } finally { await cart.clear(user.id); }
   });
 
   it('consumes purchased quantities atomically and does not consume them again on replay', async () => {
