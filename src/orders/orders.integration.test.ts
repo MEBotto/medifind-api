@@ -288,30 +288,32 @@ suite('Reservations (isolated PostgreSQL)', () => {
     const token = jwt.sign({ id: actor.id, email: actor.email }, getJwtSecret(), { expiresIn: '5m' });
     const auth = 'Bearer ' + token;
     const path = '/api/orders/pharmacy/' + pharmacy.id;
-    let id: string | undefined;
+    let cleanupOrderId: string | undefined;
     try {
       const result = await checkout.checkout(user.id, input(2), randomUUID());
-      const orderId = result[0]?.id;
-      if (!orderId) throw new Error('Checkout returned no order ID');
-      id = orderId;
-      const filtered = await request(app).get(path + '?state=pending&search=' + id).set('Authorization', auth).expect(200);
+      const candidate = result[0]?.id;
+      if (typeof candidate !== 'string' || candidate.length === 0) throw new Error('Checkout returned no order ID');
+      const orderId: string = candidate;
+      cleanupOrderId = orderId;
+      const filtered = await request(app).get(path + '?state=pending&search=' + orderId).set('Authorization', auth).expect(200);
       expect(filtered.body.data).toMatchObject({ total: 1, totalPages: 1, stateCounts: { pending: 1 } });
       expect(filtered.body.data.orders[0].customer.username).toBe(user.username);
       expect(filtered.body.data.orders[0].customer.email).toBeUndefined();
       await request(app).get('/api/orders/pharmacy/' + foreign.id).set('Authorization', auth).expect(403);
-      await request(app).get(path + '/' + id).set('Authorization', auth).expect(200);
-      await request(app).patch(path + '/' + id + '/state').set('Authorization', auth).send({ state: 'delivered' }).expect(409);
-      await request(app).patch(path + '/' + id + '/state').set('Authorization', auth).send({ state: 'preparing' }).expect(200);
-      await expect(cancellation.cancel(user.id, id, 'Too late')).rejects.toThrow();
-      await expect(cancellation.cancelForPharmacy(actor.id, foreign.id, id, 'Wrong pharmacy')).rejects.toThrow();
-      await Promise.all([request(app).post(path + '/' + id + '/cancel').set('Authorization', auth).send({ reason: 'Unavailable' }).expect(200),
-        request(app).post(path + '/' + id + '/cancel').set('Authorization', auth).send({ reason: 'Retry' }).expect(200)]);
+      await request(app).get(path + '/' + orderId).set('Authorization', auth).expect(200);
+      await request(app).patch(path + '/' + orderId + '/state').set('Authorization', auth).send({ state: 'delivered' }).expect(409);
+      await request(app).patch(path + '/' + orderId + '/state').set('Authorization', auth).send({ state: 'preparing' }).expect(200);
+      await expect(cancellation.cancel(user.id, orderId, 'Too late')).rejects.toThrow();
+      await expect(cancellation.cancelForPharmacy(actor.id, foreign.id, orderId, 'Wrong pharmacy')).rejects.toThrow();
+      await Promise.all([request(app).post(path + '/' + orderId + '/cancel').set('Authorization', auth).send({ reason: 'Unavailable' }).expect(200),
+        request(app).post(path + '/' + orderId + '/cancel').set('Authorization', auth).send({ reason: 'Retry' }).expect(200)]);
       expect(await stock()).toBe(10);
-      const empty = await request(app).get(path + '?state=pending&search=' + id).set('Authorization', auth).expect(200);
+      const empty = await request(app).get(path + '?state=pending&search=' + orderId).set('Authorization', auth).expect(200);
       expect(empty.body.data).toMatchObject({ total: 0, totalPages: 0, stateCounts: { cancelled: 1 } });
-      expect((await new CustomerOrdersRepository().findById(user.id, id))?.state).toBe(OrderState.CANCELLED);
+      expect((await new CustomerOrdersRepository().findById(user.id, orderId))?.state).toBe(OrderState.CANCELLED);
     } finally {
-      if (id) {
+      if (cleanupOrderId) {
+        const id: string = cleanupOrderId;
         const order = await AppDataSource.getRepository(Order).findOneBy({ id });
         if (order && [OrderState.PENDING, OrderState.PREPARING, OrderState.READY].includes(order.state)) await cancellation.cancelForPharmacy(actor.id, pharmacy.id, id, 'Cleanup');
       }
