@@ -3,24 +3,37 @@ import { AppError } from '@/middleware/error.middleware';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { Order, OrderState } from '../models/Order';
 import { OrderItem } from '../models/OrderItem';
-import { canCustomerCancel } from '../utils/order-transitions';
+import { AuditLog } from '@/audit/models/AuditLog';
+import { canCustomerCancel, canPharmacyCancel } from '../utils/order-transitions';
 
 export default class CancelOrderService {
   async cancel(userId: string, orderId: string, reason: string) {
+    return this.cancelScoped(userId, orderId, reason);
+  }
+
+  async cancelForPharmacy(actorId: string, pharmacyId: string, orderId: string, reason: string) {
+    return this.cancelScoped(actorId, orderId, reason, pharmacyId);
+  }
+
+  private async cancelScoped(userId: string, orderId: string, reason: string, pharmacyId?: string) {
     return AppDataSource.transaction(async manager => {
       const orders = manager.getRepository(Order);
-      const order = await orders.createQueryBuilder('orders')
+      const query = orders.createQueryBuilder('orders')
         .leftJoinAndSelect('orders.pharmacy', 'pharmacy')
-        .innerJoin('orders.customer', 'customer')
-        .innerJoin('customer.user', 'owner')
-        .where('orders.id = :orderId AND owner.id = :userId', { orderId, userId })
-        .setLock('pessimistic_write', undefined, ['orders'])
+        .where('orders.id = :orderId', { orderId });
+      if (pharmacyId) {
+        query.andWhere('orders.pharmacyId = :pharmacyId', { pharmacyId });
+      } else {
+        query.innerJoin('orders.customer', 'customer').innerJoin('customer.user', 'owner')
+          .andWhere('owner.id = :userId', { userId });
+      }
+      const order = await query.setLock('pessimistic_write', undefined, ['orders'])
         .getOne();
       if (!order) throw new AppError(404, 'Order not found');
       if (order.state === OrderState.CANCELLED) {
         return { id: order.id, state: order.state, voidedAt: order.voidedAt, voidReason: order.voidReason };
       }
-      if (!canCustomerCancel(order.state) || !order.pharmacy) {
+      if (!(pharmacyId ? canPharmacyCancel(order.state) : canCustomerCancel(order.state)) || !order.pharmacy) {
         throw new AppError(409, 'Order cannot be cancelled automatically');
       }
       const items = await manager.getRepository(OrderItem).find({
@@ -39,6 +52,7 @@ export default class CancelOrderService {
       const ids = [...quantities.keys()].sort();
       const listings = await inventory.createQueryBuilder('listing')
         .where('listing.id IN (:...ids)', { ids })
+        .andWhere('listing.pharmacyId = :inventoryPharmacyId', { inventoryPharmacyId: order.pharmacy.id })
         .orderBy('listing.id', 'ASC')
         .setLock('pessimistic_write')
         .getMany();
@@ -52,6 +66,7 @@ export default class CancelOrderService {
       await orders.save(order);
       await orders.createQueryBuilder().update(Order)
         .set({ voidedByUser: { id: userId } }).where('id = :orderId', { orderId }).execute();
+      if (pharmacyId) await manager.getRepository(AuditLog).save({ userId, pharmacyId, action: 'PHARMACY_ORDER_CANCELLED', entityType: 'Order', entityId: order.id });
       return { id: order.id, state: order.state, voidedAt: order.voidedAt, voidReason: order.voidReason };
     });
   }

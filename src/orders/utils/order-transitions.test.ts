@@ -1,5 +1,5 @@
 import { OrderState } from '../models/Order';
-import { canCustomerCancel, canPharmacyTransition } from './order-transitions';
+import { canCustomerCancel, canPharmacyTransition, canPharmacyCancel } from './order-transitions';
 
 describe('reservation state transitions', () => {
   const states = Object.values(OrderState);
@@ -15,6 +15,10 @@ describe('reservation state transitions', () => {
 
   it.each(pairs)('pharmacy transition %s -> %s', (current, target) => {
     expect(canPharmacyTransition(current, target)).toBe(allowed.has(current + ':' + target));
+  });
+
+  it.each(states)('pharmacy cancellation from %s', current => {
+    expect(canPharmacyCancel(current)).toBe(['pending', 'preparing', 'ready'].includes(current));
   });
 
   it.each(states)('customer cancellation from %s', current => {

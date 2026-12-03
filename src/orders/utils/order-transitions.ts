@@ -14,3 +14,7 @@ export function canPharmacyTransition(current: OrderState, target: OrderState): 
 export function canCustomerCancel(current: OrderState): boolean {
   return current === OrderState.PENDING;
 }
+
+export function canPharmacyCancel(current: OrderState): boolean {
+  return [OrderState.PENDING, OrderState.PREPARING, OrderState.READY].includes(current);
+}
