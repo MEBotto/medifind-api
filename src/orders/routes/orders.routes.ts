@@ -18,10 +18,6 @@ const cancellation = new CancelOrderService();
 const router = Router();
 const checkoutController = new CheckoutController(new CheckoutService());
 const repository = new CustomerOrdersRepository();
-const pagination = z.object({
-  page: z.coerce.number().int().min(1).max(100000).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-});
 
 router.use(authenticateJWT);
 router.post('/checkout', checkoutController.checkout);
@@ -60,15 +56,14 @@ router.post('/me/:id/cancel', async (req: AuthRequest, res, next) => {
 
 const pharmacyParams = z.object({ pharmacyId: z.string().uuid() });
 const pharmacyOrderParams = pharmacyParams.extend({ id: z.string().uuid() });
-const pharmacyPagination = pagination.extend({ state: z.nativeEnum(OrderState).optional() });
 
 router.get('/pharmacy/:pharmacyId', requirePharmacyAccess, async (req, res, next) => {
   try {
     const params = pharmacyParams.safeParse(req.params);
-    const query = pharmacyPagination.safeParse(req.query);
+    const query = CustomerOrdersQuerySchema.safeParse(req.query);
     if (!params.success || !query.success) { sendError(res, 'Invalid order filters', 400); return; }
-    const { page, limit, state } = query.data;
-    sendSuccess(res, await pharmacyOrders.list(params.data.pharmacyId, page, limit, state));
+    res.setHeader('Cache-Control', 'no-store');
+    sendSuccess(res, await pharmacyOrders.findPage(params.data.pharmacyId, query.data));
   } catch (error) { next(error); }
 });
 
@@ -80,12 +75,22 @@ router.get('/pharmacy/:pharmacyId/:id', requirePharmacyAccess, async (req, res, 
   } catch (error) { next(error); }
 });
 
-router.patch('/pharmacy/:pharmacyId/:id/state', requirePharmacyAccess, async (req, res, next) => {
+router.patch('/pharmacy/:pharmacyId/:id/state', requirePharmacyAccess, async (req: AuthRequest, res, next) => {
   try {
     const params = pharmacyOrderParams.safeParse(req.params);
     const body = z.object({ state: z.enum(['preparing', 'ready', 'delivered']) }).strict().safeParse(req.body);
     if (!params.success || !body.success) { sendError(res, 'Invalid order transition', 400); return; }
-    sendSuccess(res, await pharmacyOrders.transition(params.data.pharmacyId, params.data.id, body.data.state as OrderState));
+    sendSuccess(res, await pharmacyOrders.transition(params.data.pharmacyId, params.data.id, body.data.state as OrderState, req.user?.id));
+  } catch (error) { next(error); }
+});
+
+router.post('/pharmacy/:pharmacyId/:id/cancel', requirePharmacyAccess, async (req: AuthRequest, res, next) => {
+  try {
+    if (!req.user) { sendError(res, 'Authentication required', 401); return; }
+    const params = pharmacyOrderParams.safeParse(req.params);
+    const body = z.object({ reason: z.string().trim().min(1).max(500) }).strict().safeParse(req.body);
+    if (!params.success || !body.success) { sendError(res, 'Invalid cancellation', 400); return; }
+    sendSuccess(res, await cancellation.cancelForPharmacy(req.user.id, params.data.pharmacyId, params.data.id, body.data.reason));
   } catch (error) { next(error); }
 });
 
