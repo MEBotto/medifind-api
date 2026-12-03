@@ -291,7 +291,9 @@ suite('Reservations (isolated PostgreSQL)', () => {
     let id: string | undefined;
     try {
       const result = await checkout.checkout(user.id, input(2), randomUUID());
-      id = result[0].id;
+      const orderId = result[0]?.id;
+      if (!orderId) throw new Error('Checkout returned no order ID');
+      id = orderId;
       const filtered = await request(app).get(path + '?state=pending&search=' + id).set('Authorization', auth).expect(200);
       expect(filtered.body.data).toMatchObject({ total: 1, totalPages: 1, stateCounts: { pending: 1 } });
       expect(filtered.body.data.orders[0].customer.username).toBe(user.username);
