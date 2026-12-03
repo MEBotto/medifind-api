@@ -15,7 +15,7 @@ describe('AuthController', () => {
     email: 'tester@example.com',
     password: '$2b$10$private-hash',
   };
-  const sessions = { create: jest.fn().mockResolvedValue({ token: 'a'.repeat(64), expiresAt: new Date(Date.now() + 10000) }) } as unknown as RefreshSessionService;
+  const sessions = { create: jest.fn().mockResolvedValue({ token: 'a'.repeat(64), familyId: '123e4567-e89b-42d3-a456-426614174000', expiresAt: new Date(Date.now() + 10000) }) } as unknown as RefreshSessionService;
   const response = () => {
     const res = { status: jest.fn(), json: jest.fn(), cookie: jest.fn() };
     res.status.mockReturnValue(res);

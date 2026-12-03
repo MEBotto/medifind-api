@@ -3,11 +3,13 @@ import { getJwtSecret } from '@/utils/jwt-secret';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import AppDataSource from '@/data-source';
+import { IsNull, MoreThan } from 'typeorm';
+import { RefreshSession } from '@/users/models/RefreshSession';
 import { User } from '@/users/models/User';
 import { AppError } from './error.middleware';
 
 export interface AuthRequest extends Request {
-  user?: { id: string; email: string; role: string | null; pharmacyId: string | null; credentialVersion?: number };
+  user?: { id: string; email: string; role: string | null; pharmacyId: string | null; credentialVersion?: number; sessionId?: string };
 }
 
 export const authenticateJWT = async (req: AuthRequest, _res: Response, next: NextFunction): Promise<void> => {
@@ -28,9 +30,20 @@ export const authenticateJWT = async (req: AuthRequest, _res: Response, next: Ne
       where: { id: decoded.id }, relations: { role: true, pharmacy: true },
     });
     if (!user || user.email !== decoded.email || (decoded.cv ?? 0) !== user.credentialVersion) { next(new AppError(401, 'Account no longer available')); return; }
+    // Legacy JWTs without sid are allowed until their original expiry.
+    if (decoded.sid !== undefined) {
+      if (typeof decoded.sid !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(decoded.sid)) {
+        next(new AppError(401, 'Invalid session')); return;
+      }
+      const active = await AppDataSource.getRepository(RefreshSession).existsBy({
+        userId: user.id, familyId: decoded.sid, revokedAt: IsNull(), expiresAt: MoreThan(new Date()),
+      });
+      if (!active) { next(new AppError(401, 'Session revoked')); return; }
+    }
     req.user = {
       id: user.id, email: user.email, role: user.role?.code ?? null,
       pharmacyId: user.pharmacy?.id ?? null, credentialVersion: user.credentialVersion,
+      sessionId: decoded.sid,
     };
     next();
   } catch (error) { next(error); }

@@ -12,19 +12,20 @@ export function duration(name: string, fallback: number, max: number): number {
   return value;
 }
 export class RefreshSessionService {
-  private async issue(manager: EntityManager, userId: string, familyId: string, expiresAt: Date) {
+  private async issue(manager: EntityManager, userId: string, familyId: string, expiresAt: Date, startedAt: Date | null, userAgent: string | null) {
     const token = randomBytes(32).toString('hex');
     await manager.getRepository(RefreshSession).save({
       id: randomUUID(), familyId, userId, tokenHash: hashRefreshToken(token), expiresAt, revokedAt: null,
+      startedAt, refreshedAt: new Date(), userAgent,
     });
-    return { token, expiresAt };
+    return { token, expiresAt, familyId };
   }
-  async create(userId: string, expectedVersion = 0) {
+  async create(userId: string, expectedVersion = 0, userAgent: string | null = null) {
     const expiresAt = new Date(Date.now() + duration('REFRESH_TOKEN_DAYS', 7, 90) * 86400000);
     return AppDataSource.transaction(async manager => {
       const user = await manager.getRepository(User).findOne({ where: { id: userId }, lock: { mode: 'pessimistic_write' } });
       if (!user || user.credentialVersion !== expectedVersion) throw new AppError(401, 'Credentials changed');
-      return this.issue(manager, userId, randomUUID(), expiresAt);
+      return this.issue(manager, userId, randomUUID(), expiresAt, new Date(), userAgent?.slice(0, 512) ?? null);
     });
   }
   private async lockFamily(manager: EntityManager, token: string) {
@@ -37,7 +38,7 @@ export class RefreshSessionService {
     await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [found.familyId]);
     return repo.findOneBy({ id: found.id });
   }
-  async rotate(token: string) {
+  async rotate(token: string, userAgent: string | null = null) {
     const result = await AppDataSource.transaction(async manager => {
       const row = await this.lockFamily(manager, token);
       if (!row) return null;
@@ -50,7 +51,7 @@ export class RefreshSessionService {
       const user = await manager.getRepository(User).findOne({ where: { id: row.userId }, relations: { role: true } });
       if (!user) return null;
       await repo.update(row.id, { revokedAt: new Date() });
-      return { user, ...await this.issue(manager, row.userId, row.familyId, row.expiresAt) };
+      return { user, ...await this.issue(manager, row.userId, row.familyId, row.expiresAt, row.startedAt, userAgent?.slice(0, 512) ?? row.userAgent) };
     });
     if (!result) throw new AppError(401, 'Invalid or expired session');
     return result;
