@@ -14,7 +14,7 @@ import { Pharmacy } from '@/pharmacies/models/Pharmacy';
 import { CatalogProduct } from '@/products/models/CatalogProduct';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { Customer } from '@/customers/models/Customer';
-import { Order } from './models/Order';
+import { Order, OrderState } from './models/Order';
 import { OrderItem } from './models/OrderItem';
 import CheckoutService from './services/CheckoutService';
 import CancelOrderService from './services/CancelOrderService';
@@ -104,6 +104,55 @@ suite('Reservations (isolated PostgreSQL)', () => {
     expect((await request(app).get('/api/orders/me')).status).toBe(401);
     expect((await request(app).get('/api/orders/pharmacy/' + pharmacy.id)
       .set('Authorization', 'Bearer ' + token)).status).toBe(403);
+  });
+
+  it('filters and sorts the entire owned history before paginating, with global counts', async () => {
+    const customers = AppDataSource.getRepository(Customer);
+    const orders = AppDataSource.getRepository(Order);
+    const customer = await customers.save({ user });
+    const foreignCustomer = await customers.save({ user: other });
+    const token = jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '5m' });
+    const list = (query: string) => request(app).get('/api/orders/me' + query).set('Authorization', 'Bearer ' + token);
+    const created: Order[] = [];
+    try {
+      for (let i = 0; i < 9; i++) {
+        created.push(await orders.save({
+          customer, pharmacy, date: new Date(Date.UTC(2025, 0, i + 1)),
+          state: i < 2 ? OrderState.PENDING : OrderState.CANCELLED,
+        }));
+      }
+      created.push(await orders.save({ customer: foreignCustomer, pharmacy, state: OrderState.PENDING }));
+      const initial = (await list('').expect(200)).body.data;
+      expect(initial).toMatchObject({ total: 9, limit: 6, page: 1, totalPages: 2, historyTotal: 9,
+        stateCounts: { pending: 2, preparing: 0, ready: 0, delivered: 0, cancelled: 7 } });
+      expect(initial.orders).toHaveLength(6);
+      expect(initial.orders.every((row: { state: string }) => row.state === 'cancelled')).toBe(true);
+      const pending = (await list('?state=pending&page=2').expect(200)).body.data;
+      expect(pending).toMatchObject({ total: 2, page: 1, totalPages: 1 });
+      expect(pending.orders.map((row: { id: string }) => row.id)).toEqual([created[1].id, created[0].id]);
+      const empty = (await list('?state=ready&page=4').expect(200)).body.data;
+      expect(empty).toMatchObject({ total: 0, page: 1, totalPages: 0, orders: [], historyTotal: 9 });
+      const oldest = (await list('?sort=oldest&limit=3').expect(200)).body.data;
+      expect(oldest.orders.map((row: { id: string }) => row.id)).toEqual(created.slice(0, 3).map(row => row.id));
+      const last = (await list('?limit=6&page=99').expect(200)).body.data;
+      expect(last).toMatchObject({ page: 2, total: 9 });
+      expect(last.orders).toHaveLength(3);
+      const byId = (await list('?search=' + created[0].id).expect(200)).body.data;
+      expect(byId).toMatchObject({ total: 1, historyTotal: 9, stateCounts: { pending: 1, cancelled: 0 } });
+      const byNumber = (await list('?search=' + encodeURIComponent('#' + created[0].number)).expect(200)).body.data;
+      expect(byNumber.total).toBe(1);
+      expect(byNumber.orders.map((row: { id: string }) => row.id)).toEqual([created[0].id]);
+      const byPharmacy = (await list('?search=RESERVATION%20TEST&state=pending').expect(200)).body.data;
+      expect(byPharmacy).toMatchObject({ total: 2, historyTotal: 9, stateCounts: { pending: 2, cancelled: 7 } });
+      expect((await list('?search=%25').expect(200)).body.data.total).toBe(0);
+      expect((await list('?search=' + created[9].id).expect(200)).body.data.total).toBe(0);
+      await list('?sort=invalid').expect(400);
+      await list('?state=invalid').expect(400);
+      await list('?limit=0').expect(400);
+    } finally {
+      if (created.length) await orders.delete(created.map(order => order.id));
+      await customers.delete([customer.id, foreignCustomer.id]);
+    }
   });
 
   it('reserves unpriced medication, protects ownership and restores stock only once', async () => {

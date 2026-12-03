@@ -11,6 +11,7 @@ import CancelOrderService from '../services/CancelOrderService';
 
 import PharmacyOrdersService from '../services/PharmacyOrdersService';
 import { OrderState } from '../models/Order';
+import { CustomerOrdersQuerySchema } from '../dtos/customer-orders-query.dto';
 
 const pharmacyOrders = new PharmacyOrdersService();
 const cancellation = new CancelOrderService();
@@ -28,11 +29,10 @@ router.post('/checkout', checkoutController.checkout);
 router.get('/me', async (req: AuthRequest, res, next) => {
   try {
     if (!req.user) { sendError(res, 'Authentication required', 401); return; }
-    const parsed = pagination.safeParse(req.query);
-    if (!parsed.success) { sendError(res, 'Invalid pagination', 400); return; }
-    const { page, limit } = parsed.data;
-    const [orders, total] = await repository.findAll(req.user.id, page, limit);
-    sendSuccess(res, { orders, total, page, limit });
+    const parsed = CustomerOrdersQuerySchema.safeParse(req.query);
+    if (!parsed.success) { sendError(res, 'Invalid order filters', 400); return; }
+    res.setHeader('Cache-Control', 'no-store');
+    sendSuccess(res, await repository.findPage(req.user.id, parsed.data));
   } catch (error) { next(error); }
 });
 
