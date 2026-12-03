@@ -60,13 +60,16 @@ export default class CancelOrderService {
       for (const id of ids) {
         await inventory.increment({ id }, 'quantity', quantities.get(id)!);
       }
+      const previousState = order.state;
       order.state = OrderState.CANCELLED;
       order.voidedAt = new Date();
       order.voidReason = reason;
       await orders.save(order);
       await orders.createQueryBuilder().update(Order)
         .set({ voidedByUser: { id: userId } }).where('id = :orderId', { orderId }).execute();
-      if (pharmacyId) await manager.getRepository(AuditLog).save({ userId, pharmacyId, action: 'PHARMACY_ORDER_CANCELLED', entityType: 'Order', entityId: order.id });
+      await manager.getRepository(AuditLog).save({ userId, pharmacyId: order.pharmacy.id,
+        action: pharmacyId ? 'PHARMACY_ORDER_CANCELLED' : 'CUSTOMER_ORDER_CANCELLED', entityType: 'Order', entityId: order.id,
+        oldValues: { state: previousState }, newValues: { state: OrderState.CANCELLED } });
       return { id: order.id, state: order.state, voidedAt: order.voidedAt, voidReason: order.voidReason };
     });
   }
