@@ -27,6 +27,15 @@ export class RefreshSession {
   @Column({ unique: true, length: 64 })
   tokenHash: string;
 
+  @Column('timestamptz', { nullable: true })
+  startedAt: Date | null;
+
+  @Column('timestamptz', { nullable: true })
+  refreshedAt: Date | null;
+
+  @Column({ type: 'varchar', length: 512, nullable: true })
+  userAgent: string | null;
+
   @Column('timestamptz')
   expiresAt: Date;
 

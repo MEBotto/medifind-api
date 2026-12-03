@@ -83,6 +83,40 @@ suite('Authentication sessions (isolated PostgreSQL)', () => {
     expect((await request(app).post('/api/auth/refresh')).status).toBe(401);
     expect((await refresh('medifind_refresh=bad')).status).toBe(401);
   });
+  it('lists active families, revokes only owned sessions and keeps the current one', async () => {
+    const first = await login();
+    const second = await login();
+    const third = await login();
+    const current = 'Bearer ' + first.body.data.token;
+    const auth = (token: string) => 'Bearer ' + token;
+    const path = '/api/users/me/sessions';
+    const sid = (res: { body: { data: { token: string } } }) => (jwt.verify(res.body.data.token, getJwtSecret()) as jwt.JwtPayload).sid as string;
+    await request(app).get(path).expect(401);
+    const initial = await request(app).get(path).set('Authorization', current).expect(200);
+    expect(initial.body.data[0]).toMatchObject({ id: sid(first), current: true, startedAt: expect.any(String) });
+    expect(initial.body.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: sid(second), current: false })]));
+    expect(JSON.stringify(initial.body.data)).not.toContain('tokenHash');
+    const rotated = await refresh(cookie(second)).expect(200);
+    expect(sid(rotated)).toBe(sid(second));
+    const list = await request(app).get(path).set('Authorization', current).expect(200);
+    expect(list.body.data.filter((row: { id: string }) => row.id === sid(second))).toHaveLength(1);
+    await request(app).delete(path + '/' + sid(first)).set('Authorization', current).expect(400);
+    const other = await AppDataSource.getRepository(User).save({ username: randomUUID(), email: randomUUID() + '@example.test', password: await bcrypt.hash(password, 4) });
+    try {
+      const foreign = await request(app).post('/api/auth/login').send({ email: other.email, password }).expect(200);
+      await request(app).delete(path + '/' + sid(foreign)).set('Authorization', current).expect(404);
+      await request(app).delete(path + '/' + sid(second)).set('Authorization', current).expect(204);
+      await request(app).get('/api/auth/me').set('Authorization', auth(rotated.body.data.token)).expect(401);
+      await refresh(cookie(rotated)).expect(401);
+      await request(app).delete(path + '/others').set('Authorization', current).expect(204);
+      await request(app).get('/api/auth/me').set('Authorization', auth(third.body.data.token)).expect(401);
+      await request(app).get('/api/auth/me').set('Authorization', auth(foreign.body.data.token)).expect(200);
+      const final = await request(app).get(path).set('Authorization', current).expect(200);
+      expect(final.body.data.map((row: { id: string }) => row.id)).toEqual([sid(first)]);
+    } finally {
+      await AppDataSource.getRepository(User).delete(other.id);
+    }
+  });
   it('requires the current password and revokes all previous access and refresh tokens', async () => {
     const first = await login();
     const second = await login();
