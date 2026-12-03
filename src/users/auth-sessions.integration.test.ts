@@ -5,6 +5,7 @@ import bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
 import app from '@/app';
 import AppDataSource from '@/data-source';
+import { AuditLog } from '@/audit/models/AuditLog';
 import { User } from './models/User';
 import { RefreshSession } from './models/RefreshSession';
 import { hashRefreshToken } from './services/RefreshSessionService';
@@ -81,5 +82,35 @@ suite('Authentication sessions (isolated PostgreSQL)', () => {
   it('rejects missing and malformed cookies', async () => {
     expect((await request(app).post('/api/auth/refresh')).status).toBe(401);
     expect((await refresh('medifind_refresh=bad')).status).toBe(401);
+  });
+  it('requires the current password and revokes all previous access and refresh tokens', async () => {
+    const first = await login();
+    const second = await login();
+    const auth = 'Bearer ' + first.body.data.token;
+    const newPassword = 'new-integration-password-456';
+    const path = '/api/users/me/password';
+    const attempt = (currentPassword: string, next: string) => request(app).patch(path)
+      .set('Authorization', auth).send({ currentPassword, newPassword: next });
+    await request(app).patch(path).send({ currentPassword: password, newPassword }).expect(401);
+    await attempt('wrong', newPassword).expect(403);
+    await attempt(password, password).expect(400);
+    await request(app).get('/api/auth/me').set('Authorization', auth).expect(200);
+    await attempt(password, newPassword).expect(204);
+    await request(app).get('/api/auth/me').set('Authorization', auth).expect(401);
+    await request(app).get('/api/auth/me').set('Authorization', 'Bearer ' + second.body.data.token).expect(401);
+    await refresh(cookie(first)).expect(401);
+    await refresh(cookie(second)).expect(401);
+    await request(app).post('/api/auth/login').send({ email: user.email, password }).expect(401);
+    const fresh = await request(app).post('/api/auth/login').send({ email: user.email, password: newPassword }).expect(200);
+    await request(app).get('/api/auth/me').set('Authorization', 'Bearer ' + fresh.body.data.token).expect(200);
+    const log = await AppDataSource.getRepository(AuditLog).findOneByOrFail({ userId: user.id, action: 'MY_PASSWORD_CHANGED' });
+    expect(JSON.stringify(log)).not.toContain(newPassword);
+    expect(log.newValues).toBeNull();
+    for (let i = 0; i < 4; i++) {
+      await request(app).patch(path).set('Authorization', 'Bearer ' + fresh.body.data.token)
+        .send({ currentPassword: 'wrong', newPassword: 'another-password-789' }).expect(403);
+    }
+    await request(app).patch(path).set('Authorization', 'Bearer ' + fresh.body.data.token)
+      .send({ currentPassword: newPassword, newPassword: 'another-password-789' }).expect(429);
   });
 });

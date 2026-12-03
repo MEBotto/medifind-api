@@ -30,6 +30,9 @@ export class User {
   @Column()
   password: string;
 
+  @Column({ type: 'int', default: 0 })
+  credentialVersion: number;
+
   @Column('uuid', { nullable: true })
   avatarId: string | null;
 

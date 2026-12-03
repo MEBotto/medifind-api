@@ -7,7 +7,7 @@ import { User } from '@/users/models/User';
 import { AppError } from './error.middleware';
 
 export interface AuthRequest extends Request {
-  user?: { id: string; email: string; role: string | null; pharmacyId: string | null };
+  user?: { id: string; email: string; role: string | null; pharmacyId: string | null; credentialVersion?: number };
 }
 
 export const authenticateJWT = async (req: AuthRequest, _res: Response, next: NextFunction): Promise<void> => {
@@ -27,10 +27,10 @@ export const authenticateJWT = async (req: AuthRequest, _res: Response, next: Ne
     const user = await AppDataSource.getRepository(User).findOne({
       where: { id: decoded.id }, relations: { role: true, pharmacy: true },
     });
-    if (!user || user.email !== decoded.email) { next(new AppError(401, 'Account no longer available')); return; }
+    if (!user || user.email !== decoded.email || (decoded.cv ?? 0) !== user.credentialVersion) { next(new AppError(401, 'Account no longer available')); return; }
     req.user = {
       id: user.id, email: user.email, role: user.role?.code ?? null,
-      pharmacyId: user.pharmacy?.id ?? null,
+      pharmacyId: user.pharmacy?.id ?? null, credentialVersion: user.credentialVersion,
     };
     next();
   } catch (error) { next(error); }

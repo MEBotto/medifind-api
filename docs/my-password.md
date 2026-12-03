@@ -1,0 +1,5 @@
+# Self-service password change
+
+PATCH /api/users/me/password, authenticated bearer. Strict JSON: { currentPassword, newPassword }. New password at least 12 characters, maximum 72 UTF-8 bytes (bcrypt limit). Passwords are not trimmed. Returns 204. Incorrect current password: 403 PASSWORD_CURRENT_INVALID. Five failed current-password attempts in 15 minutes: 429 PASSWORD_RATE_LIMIT. Same password: 400. Existing signup policy unchanged for compatibility.
+
+Password hash update, credential version increment, refresh revocation and audit are atomic. Existing JWTs without cv are treated as version zero; a changed account rejects all previous versions. Already-authorized in-flight requests are not retroactively canceled. Session issuance and rotation share the user lock. Administrative password changes also increment version. Clients should clear local auth and redirect to login on success. Refresh cookie is scoped to /api/auth; the stale cookie is rejected on next refresh, not explicitly deleted by this route. No passwords in audit records. Apply migration 1800000010000. No env or dependency changes.

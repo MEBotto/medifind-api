@@ -57,7 +57,10 @@ class UsersService {
   async updateUser(id: string, userData: UpdateUserDTO, actorId: string): Promise<User> {
     return AppDataSource.transaction(async manager => {
       const repository = manager.getRepository(User);
-      const user = await repository.findOne({ where: { id }, relations: { role: true, pharmacy: true } });
+      const user = await repository.createQueryBuilder('account')
+        .leftJoinAndSelect('account.role', 'role')
+        .leftJoinAndSelect('account.pharmacy', 'pharmacy')
+        .where('account.id = :id', { id }).setLock('pessimistic_write', undefined, ['account']).getOne();
       if (!user) throw new AppError(404, 'User not found');
 
       if (userData.email && userData.email !== user.email &&
@@ -74,6 +77,7 @@ class UsersService {
       Object.assign(user, safeFields);
       if (password) {
         user.password = await bcrypt.hash(password, 12);
+        user.credentialVersion += 1;
         await manager.getRepository(RefreshSession).update({ userId: id }, { revokedAt: new Date() });
       }
       const updated = await repository.save(user);
