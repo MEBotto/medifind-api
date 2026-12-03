@@ -52,8 +52,11 @@ export default class CustomerOrdersRepository {
     return AppDataSource.transaction('REPEATABLE READ', async manager => {
       const owned = this.ownedOrders(userId, manager);
       const matching = owned.clone();
-      const search = filters.search.replace(/^#/, '').trim();
-      if (search) {
+      const search = filters.search.trim();
+      const exactNumber = /^#\s*(\d+)$/.exec(search);
+      if (exactNumber) {
+        matching.andWhere('CAST(orders.number AS text) = :number', { number: exactNumber[1].replace(/^0+(?=\d)/, '') });
+      } else if (search) {
         // Literal substring matching (no wildcard interpretation), case and accent insensitive.
         const normalize = (expression: string) =>
           "translate(lower(" + expression + "), 'áéíóúüñ', 'aeiouun')";

@@ -140,7 +140,8 @@ suite('Reservations (isolated PostgreSQL)', () => {
       const byId = (await list('?search=' + created[0].id).expect(200)).body.data;
       expect(byId).toMatchObject({ total: 1, historyTotal: 9, stateCounts: { pending: 1, cancelled: 0 } });
       const byNumber = (await list('?search=' + encodeURIComponent('#' + created[0].number)).expect(200)).body.data;
-      expect(byNumber.orders.map((row: { id: string }) => row.id)).toContain(created[0].id);
+      expect(byNumber.total).toBe(1);
+      expect(byNumber.orders.map((row: { id: string }) => row.id)).toEqual([created[0].id]);
       const byPharmacy = (await list('?search=RESERVATION%20TEST&state=pending').expect(200)).body.data;
       expect(byPharmacy).toMatchObject({ total: 2, historyTotal: 9, stateCounts: { pending: 2, cancelled: 7 } });
       expect((await list('?search=%25').expect(200)).body.data.total).toBe(0);
