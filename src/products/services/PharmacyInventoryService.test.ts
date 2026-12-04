@@ -1,8 +1,18 @@
-import { AddInventorySchema, UpdateInventorySchema } from '../dtos/pharmacy-inventory.dto';
+import { AddInventorySchema, UpdateInventorySchema, InventoryPageSchema } from '../dtos/pharmacy-inventory.dto';
 import { resolveProductPharmacy } from './ProductsService';
 
 describe('Pharmacy inventory validation and isolation', () => {
   const pharmacist = { id: 'user', role: 'PHARMACIST', pharmacyId: 'my-pharmacy' };
+
+  it('validates pagination, filter values and stock compare-and-set inputs', () => {
+    expect(InventoryPageSchema.parse({})).toMatchObject({ page: 1, limit: 6, status: 'all', sort: 'recent' });
+    for (const query of [{ page: '0' }, { limit: '101' }, { page: ['1'] }, { status: 'invalid' }, { search: 'x'.repeat(121) }]) {
+      expect(InventoryPageSchema.safeParse(query).success).toBe(false);
+    }
+    expect(UpdateInventorySchema.safeParse({ quantity: 4, expectedQuantity: 5 }).success).toBe(true);
+    expect(UpdateInventorySchema.safeParse({ expectedQuantity: 5 }).success).toBe(false);
+    expect(UpdateInventorySchema.safeParse({ quantity: 2147483648 }).success).toBe(false);
+  });
 
   it('allows pharmacist to manage only their pharmacy', () => {
     expect(resolveProductPharmacy(pharmacist)).toBe('my-pharmacy');

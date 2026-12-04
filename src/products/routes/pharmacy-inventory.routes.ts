@@ -2,7 +2,7 @@ import { Router, Response, NextFunction } from 'express';
 import { authenticateJWT, requireRole, AuthRequest } from '@/middleware/auth.middleware';
 import { validate } from '@/middleware/validation.middleware';
 import { AppError } from '@/middleware/error.middleware';
-import { AddInventorySchema, UpdateInventorySchema } from '../dtos/pharmacy-inventory.dto';
+import { AddInventorySchema, UpdateInventorySchema, InventoryPageSchema } from '../dtos/pharmacy-inventory.dto';
 import { PharmacyInventoryService } from '../services/PharmacyInventoryService';
 
 const router = Router();
@@ -17,6 +17,16 @@ router.get('/catalog', authenticateJWT, requireRole('ADMIN', 'PHARMACIST'),
     try {
       if (req.query.search !== undefined && typeof req.query.search !== 'string') throw new AppError(400, 'Invalid search');
       res.json(await service.catalog(req.query.search as string | undefined));
+    } catch (error) { next(error); }
+  });
+
+router.get('/page', authenticateJWT, requireRole('ADMIN', 'PHARMACIST'),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = InventoryPageSchema.safeParse(req.query);
+      if (!parsed.success) throw new AppError(400, 'Invalid inventory filters');
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await service.findPage(actor(req), parsed.data));
     } catch (error) { next(error); }
   });
 

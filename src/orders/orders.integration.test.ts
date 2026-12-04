@@ -132,6 +132,53 @@ suite('Reservations (isolated PostgreSQL)', () => {
     }
   });
 
+  it('paginates the scoped inventory with global stock counts and rejects stale stock edits', async () => {
+    const roles = AppDataSource.getRepository(Role);
+    const users = AppDataSource.getRepository(User);
+    const pharmacies = AppDataSource.getRepository(Pharmacy);
+    const products = AppDataSource.getRepository(CatalogProduct);
+    const inventory = AppDataSource.getRepository(PharmacyProduct);
+    const existing = await roles.findOneBy({ code: 'PHARMACIST' });
+    const staffRole = existing ?? await roles.save({ code: 'PHARMACIST' });
+    const own = await pharmacies.save({ name: 'Inventory test', adress: 'Test' });
+    const foreign = await pharmacies.save({ name: 'Inventory foreign', adress: 'Test' });
+    const staff = await users.save({ username: randomUUID(), email: randomUUID() + '@example.test', password: 'test-only', role: staffRole, pharmacy: own });
+    const catalog = await products.save([{ name: 'Ácido test' }, { name: 'Beta test' }, { name: 'Gamma test' }]);
+    const rows = await inventory.save([
+      { pharmacy: own, product: catalog[0], quantity: 2, active: true, price: '10.00' },
+      { pharmacy: own, product: catalog[1], quantity: 0, active: false, price: null },
+      { pharmacy: own, product: catalog[2], quantity: 8, active: true, price: '20.00' },
+      { pharmacy: foreign, product: catalog[0], quantity: 1, active: true, price: '15.00' },
+    ]);
+    const auth = 'Bearer ' + jwt.sign({ id: staff.id, email: staff.email }, getJwtSecret(), { expiresIn: '5m' });
+    const path = '/api/pharmacy-inventory';
+    const get = (query = '') => request(app).get(path + '/page' + query).set('Authorization', auth);
+    try {
+      const page = (await get('?page=99&limit=2&sort=stock_asc').expect(200)).body;
+      expect(page).toMatchObject({ total: 3, page: 2, totalPages: 2, summary: { total: 3, active: 2, inactive: 1, low: 1, out: 1, unpriced: 1 }, lowStockThreshold: 5 });
+      expect(page.listings.map((row: PharmacyProduct) => row.id)).toEqual([rows[2].id]);
+      const low = (await get('?status=low&search=acido').expect(200)).body;
+      expect(low.total).toBe(1);
+      expect(low.summary.total).toBe(3);
+      expect(low.listings[0].id).toBe(rows[0].id);
+      await get('?pharmacyId=' + foreign.id).expect(403);
+      await get('?limit=101').expect(400);
+      await request(app).get(path + '/page').expect(401);
+      await request(app).patch(path + '/' + rows[0].id).set('Authorization', auth).send({ quantity: 5, expectedQuantity: 3 }).expect(409);
+      await request(app).patch(path + '/' + rows[0].id).set('Authorization', auth).send({ quantity: 5, expectedQuantity: 2 }).expect(200);
+      await request(app).patch(path + '/' + rows[0].id).set('Authorization', auth).send({ price: '15.00' }).expect(200);
+      expect(await inventory.findOneByOrFail({ id: rows[0].id })).toMatchObject({ quantity: 5, price: '15.00' });
+      await request(app).patch(path + '/' + rows[3].id).set('Authorization', auth).send({ active: false }).expect(403);
+    } finally {
+      await AppDataSource.getRepository(AuditLog).delete({ userId: staff.id });
+      await inventory.delete(rows.map(row => row.id));
+      await products.delete(catalog.map(product => product.id));
+      await users.delete(staff.id);
+      await pharmacies.delete([own.id, foreign.id]);
+      if (!existing) await roles.delete(staffRole.id);
+    }
+  });
+
   it('rejects unauthenticated and cross-pharmacy HTTP requests', async () => {
     const token = jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '5m' });
     expect((await request(app).get('/api/orders/me')).status).toBe(401);

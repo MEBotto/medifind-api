@@ -5,10 +5,62 @@ import { AuditLog } from '@/audit/models/AuditLog';
 import { Pharmacy } from '@/pharmacies/models/Pharmacy';
 import { CatalogProduct } from '../models/CatalogProduct';
 import { PharmacyProduct } from '../models/PharmacyProduct';
-import { AddInventoryDTO, UpdateInventoryDTO } from '../dtos/pharmacy-inventory.dto';
+import { AddInventoryDTO, UpdateInventoryDTO, InventoryPageQuery } from '../dtos/pharmacy-inventory.dto';
 import { ProductActor, resolveProductPharmacy } from './ProductsService';
 
+const LOW_STOCK_THRESHOLD = 5;
+
 export class PharmacyInventoryService {
+  async findPage(actor: ProductActor, filters: InventoryPageQuery) {
+    const pharmacyId = resolveProductPharmacy(actor, filters.pharmacyId);
+    return AppDataSource.transaction('REPEATABLE READ', async manager => {
+      const owned = manager.getRepository(PharmacyProduct).createQueryBuilder('listing')
+        .innerJoinAndSelect('listing.product', 'product')
+        .leftJoinAndSelect('product.laboratory', 'laboratory')
+        .leftJoinAndSelect('product.category', 'category')
+        .where('listing.pharmacyId = :pharmacyId', { pharmacyId });
+      const counts = await owned.clone().select('COUNT(*)', 'total')
+        .addSelect('COUNT(*) FILTER (WHERE listing.active)', 'active')
+        .addSelect('COUNT(*) FILTER (WHERE NOT listing.active)', 'inactive')
+        .addSelect('COUNT(*) FILTER (WHERE listing.quantity > 0 AND listing.quantity <= :low)', 'low')
+        .addSelect('COUNT(*) FILTER (WHERE listing.quantity = 0)', 'out')
+        .addSelect('COUNT(*) FILTER (WHERE listing.price IS NULL)', 'unpriced')
+        .setParameter('low', LOW_STOCK_THRESHOLD)
+        .getRawOne<{ total: string; active: string; inactive: string; low: string; out: string; unpriced: string }>();
+      const summary = {
+        total: Number(counts?.total ?? 0), active: Number(counts?.active ?? 0), inactive: Number(counts?.inactive ?? 0),
+        low: Number(counts?.low ?? 0), out: Number(counts?.out ?? 0), unpriced: Number(counts?.unpriced ?? 0),
+      };
+      const matching = owned.clone();
+      if (filters.search) {
+        const normalize = (field: string) => "translate(lower(COALESCE(" + field + ", '')), 'áéíóúüñ', 'aeiouun')";
+        const fields = ['product.name', 'product.barcode', 'product.presentation', 'laboratory.name', 'category.name'];
+        matching.andWhere('(' + fields.map(field => 'strpos(' + normalize(field) + ', ' + normalize(':search') + ') > 0').join(' OR ') + ')', { search: filters.search });
+      }
+      switch (filters.status) {
+        case 'active': matching.andWhere('listing.active = true'); break;
+        case 'inactive': matching.andWhere('listing.active = false'); break;
+        case 'low': matching.andWhere('listing.quantity > 0 AND listing.quantity <= :low', { low: LOW_STOCK_THRESHOLD }); break;
+        case 'out': matching.andWhere('listing.quantity = 0'); break;
+        case 'unpriced': matching.andWhere('listing.price IS NULL'); break;
+      }
+      const total = await matching.getCount();
+      const totalPages = Math.ceil(total / filters.limit);
+      const page = Math.min(filters.page, Math.max(1, totalPages));
+      if (filters.sort === 'name') matching.orderBy('product.name', 'ASC');
+      else if (filters.sort === 'stock_asc') matching.orderBy('listing.quantity', 'ASC');
+      else if (filters.sort === 'stock_desc') matching.orderBy('listing.quantity', 'DESC');
+      else matching.orderBy('listing.updatedAt', 'DESC');
+      const listings = total ? await matching.addOrderBy('listing.id', 'ASC')
+        .skip((page - 1) * filters.limit).take(filters.limit).getMany() : [];
+      const galleries = await productImages(listings.map(listing => listing.product.id), manager);
+      return {
+        listings: listings.map(listing => ({ ...listing, product: presentProduct(listing.product, galleries) })),
+        total, page, limit: filters.limit, totalPages, summary, lowStockThreshold: LOW_STOCK_THRESHOLD,
+      };
+    });
+  }
+
   async list(actor: ProductActor, requestedPharmacyId?: string): Promise<PharmacyProduct[]> {
     const pharmacyId = resolveProductPharmacy(actor, requestedPharmacyId);
     const listings = await AppDataSource.getRepository(PharmacyProduct).find({
@@ -57,9 +109,16 @@ export class PharmacyInventoryService {
   async update(id: string, data: UpdateInventoryDTO, actor: ProductActor): Promise<PharmacyProduct> {
     return AppDataSource.transaction(async manager => {
       const repo = manager.getRepository(PharmacyProduct);
-      const listing = await repo.findOne({ where: { id }, relations: { pharmacy: true, product: true } });
+      const listing = await repo.createQueryBuilder('listing')
+        .innerJoinAndSelect('listing.pharmacy', 'pharmacy')
+        .innerJoinAndSelect('listing.product', 'product')
+        .where('listing.id = :id', { id })
+        .setLock('pessimistic_write', undefined, ['listing']).getOne();
       if (!listing) throw new AppError(404, 'Inventory listing not found');
       resolveProductPharmacy(actor, listing.pharmacy.id);
+      if (data.expectedQuantity !== undefined && data.expectedQuantity !== listing.quantity) {
+        throw new AppError(409, 'Stock changed since the listing was opened', undefined, 'INVENTORY_STOCK_CHANGED');
+      }
       const before = { price: listing.price, quantity: listing.quantity, active: listing.active };
       if (data.price !== undefined) listing.price = data.price;
       if (data.quantity !== undefined) listing.quantity = data.quantity;
