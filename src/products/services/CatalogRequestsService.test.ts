@@ -1,5 +1,6 @@
+import { canonicalCatalogUnit, normalizeCatalogPayload } from './catalog-normalization';
 import { presentCatalogRequest } from './catalog-request-presentation';
-import { CatalogRequestPageSchema, CatalogReferenceSearchSchema } from '../dtos/catalog-request.dto';
+import { CatalogRequestPageSchema, CatalogReferenceSearchSchema, ReviewCatalogRequestSchema } from '../dtos/catalog-request.dto';
 import { CatalogRequestsService } from './CatalogRequestsService';
 import AppDataSource from '@/data-source';
 import { CatalogRequest, CatalogRequestStatus, CatalogRequestType } from '../models/CatalogRequest';
@@ -116,5 +117,42 @@ describe('Catalog request public responses', () => {
     expect(CatalogRequestPageSchema.safeParse({ limit: '51' }).success).toBe(false);
     expect(CatalogReferenceSearchSchema.safeParse({ type: 'CATEGORY', search: 'a' }).success).toBe(false);
     expect(CatalogReferenceSearchSchema.parse({ type: 'LABORATORY', search: 'ba' })).toMatchObject({ page: 1, limit: 20 });
+  });
+});
+
+describe('Catalog resolution and normalization', () => {
+  it('normalizes units and whitespace without rewriting commercial spelling', () => {
+    expect(canonicalCatalogUnit('  MG  ')).toBe('mg');
+    expect(canonicalCatalogUnit('miligramos')).toBe('mg');
+    expect(canonicalCatalogUnit('mcg')).toBe('µg');
+    expect(canonicalCatalogUnit('ui')).toBe('UI');
+    expect(canonicalCatalogUnit('unknown')).toBeUndefined();
+    expect(normalizeCatalogPayload({ name: '  cASASCO  Pharma ', unit: 'MG', presentation: '20   comprimidos' }))
+      .toEqual({ name: 'cASASCO Pharma', unit: 'mg', presentation: '20 comprimidos' });
+  });
+  it('allows corrected or linked resolution without changing request type', () => {
+    expect(ReviewCatalogRequestSchema.safeParse({ decision: 'APPROVE', payload: { name: 'Casasco' }, notes: 'Corrected' }).success).toBe(true);
+    expect(ReviewCatalogRequestSchema.safeParse({ decision: 'LINK', entityId: 'invalid' }).success).toBe(false);
+    expect(ReviewCatalogRequestSchema.safeParse({ decision: 'APPROVE', type: 'PRODUCT' }).success).toBe(false);
+  });
+  it('preserves original payload when approving corrected reference', async () => {
+    const request = makeRequest(CatalogRequestType.LABORATORY, { name: 'cASASCO' });
+    const { manager } = setup(request);
+    manager.save.mockResolvedValueOnce({ id: 'lab-id', name: 'Casasco' });
+    const result = await service.review(request.id, { decision: 'APPROVE', payload: { name: 'Casasco' }, notes: 'Corrected spelling' }, admin);
+    expect(result.payload).toEqual({ name: 'cASASCO' });
+    expect(result.reviewedPayload).toEqual({ name: 'Casasco' });
+    expect(result.resolvedEntityId).toBe('lab-id');
+    expect(result.resolution).toBe('CREATED');
+  });
+  it('links an existing reference without creating a duplicate', async () => {
+    const request = makeRequest();
+    const { manager } = setup(request);
+    manager.findOneBy.mockResolvedValueOnce({ id: 'existing', name: 'Acme official' });
+    const result = await service.review(request.id, { decision: 'LINK', entityId: 'existing' }, admin);
+    expect(result.resolution).toBe('LINKED');
+    expect(result.reviewedPayload).toEqual({ name: 'Acme official' });
+    expect(result.payload).toEqual({ name: 'Acme' });
+    expect(manager.save).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,4 @@
+import { catalogIdentity, catalogIdentitySQL, catalogUnitSQL, canonicalCatalogUnit, normalizeCatalogPayload } from './catalog-normalization';
 import { In } from 'typeorm';
 import { presentCatalogRequest } from './catalog-request-presentation';
 import { normalizeCatalogSearchField, inventorySearchPattern } from './inventory-search';
@@ -36,6 +37,9 @@ export class CatalogRequestsService {
         if (data.payload.categoryId && !await manager.findOneBy(Category, { id: data.payload.categoryId })) throw new AppError(400, 'Category not found');
         if (data.payload.barcode && await manager.findOneBy(CatalogProduct, { barcode: data.payload.barcode })) throw new AppError(409, 'Barcode already exists');
       }
+      if (data.type === CatalogRequestType.PRODUCT && data.payload.unit?.trim() && !canonicalCatalogUnit(data.payload.unit)) {
+        throw new AppError(400, 'Unsupported product unit', undefined, 'CATALOG_UNIT_INVALID');
+      }
       let parentRequest: CatalogRequest | null = null;
       if (data.type === CatalogRequestType.PRODUCT && data.payload.parentRequestId) {
         parentRequest = await manager.findOne(CatalogRequest, {
@@ -50,20 +54,29 @@ export class CatalogRequestsService {
       const repo = manager.getRepository(CatalogRequest);
       // Serialize new requests from the same pharmacy to reject duplicate pending submissions.
       await manager.query('SELECT pg_advisory_xact_lock(74321002, hashtext($1))', [pharmacy.id]);
+      if (data.type !== CatalogRequestType.PRODUCT) {
+        const entity = data.type === CatalogRequestType.LABORATORY ? Laboratory : Category;
+        const exists = await manager.getRepository(entity).createQueryBuilder('reference')
+          .where(catalogIdentitySQL('reference.name') + ' = :name', { name: catalogIdentity(data.payload.name) }).getOne();
+        if (exists) throw new AppError(409, 'Reference already exists in catalog', undefined, 'CATALOG_REFERENCE_EXISTS');
+      }
       const duplicate = repo.createQueryBuilder('request')
         .where('request."pharmacyId" = :pharmacyId AND request.status = :status AND request.type = :type',
           { pharmacyId: pharmacy.id, status: CatalogRequestStatus.PENDING, type: data.type });
       if (data.type === CatalogRequestType.PRODUCT && data.payload.barcode) {
         duplicate.andWhere("request.payload->>'barcode' = :barcode", { barcode: data.payload.barcode });
       } else {
-        duplicate.andWhere("lower(trim(request.payload->>'name')) = lower(:name)", { name: data.payload.name });
+        duplicate.andWhere(catalogIdentitySQL("request.payload->>'name'") + ' = :name', { name: catalogIdentity(data.payload.name) });
         if (data.type === CatalogRequestType.PRODUCT) {
           for (const key of ['presentation', 'dose', 'unit', 'laboratoryId', 'parentRequestId'] as const) {
-            duplicate.andWhere(`lower(COALESCE(request.payload->>'${key}', '')) = lower(:${key})`, { [key]: String(data.payload[key] ?? '') });
+            const field = "request.payload->>'" + key + "'";
+            const value = String(data.payload[key] ?? '');
+            duplicate.andWhere((key === 'unit' ? catalogUnitSQL(field) : catalogIdentitySQL(field)) + ' = :' + key,
+              { [key]: catalogIdentity(key === 'unit' ? canonicalCatalogUnit(value) ?? value : value) });
           }
         }
       }
-      if (await duplicate.getOne()) throw new AppError(409, 'A matching request is already pending');
+      if (await duplicate.getOne()) throw new AppError(409, 'A matching request is already pending', undefined, 'CATALOG_REQUEST_DUPLICATE');
       const request = await repo.save(repo.create({
         type: data.type, status: CatalogRequestStatus.PENDING,
         payload: data.payload, pharmacy, requestedBy: user, parentRequest,
@@ -107,7 +120,7 @@ export class CatalogRequestsService {
         .leftJoinAndSelect('request.parentRequest', 'parent')
         .orderBy('request.createdAt', direction).addOrderBy('request.id', direction)
         .skip((page - 1) * filters.limit).take(filters.limit).getMany() : [];
-      const ids = (key: string) => [...new Set(requests.map(r => r.payload[key]).filter((id): id is string =>
+      const ids = (key: string) => [...new Set(requests.flatMap(r => [r.payload[key], r.reviewedPayload?.[key]]).filter((id): id is string =>
         typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))];
       const labs = await manager.findBy(Laboratory, { id: In(ids('laboratoryId')) });
       const categories = await manager.findBy(Category, { id: In(ids('categoryId')) });
@@ -115,6 +128,8 @@ export class CatalogRequestsService {
         ...presentCatalogRequest(request),
         laboratoryName: labs.find(lab => lab.id === request.payload.laboratoryId)?.name ?? null,
         categoryName: categories.find(category => category.id === request.payload.categoryId)?.name ?? null,
+        reviewedLaboratoryName: labs.find(lab => lab.id === request.reviewedPayload?.laboratoryId)?.name ?? null,
+        reviewedCategoryName: categories.find(category => category.id === request.reviewedPayload?.categoryId)?.name ?? null,
       })), page, limit: filters.limit, total, totalPages, summary };
     });
   }
@@ -155,49 +170,62 @@ export class CatalogRequestsService {
         .getOne();
       if (!request) throw new AppError(404, 'Request not found');
       if (request.status !== CatalogRequestStatus.PENDING) throw new AppError(409, 'Request already reviewed');
-      // Validate persisted JSON again before using it in an administrative action.
-      const validated = CreateCatalogRequestSchema.safeParse({ type: request.type, payload: request.payload });
-      if (!validated.success) throw new AppError(400, 'Invalid catalog request payload');
-      const payload = validated.data.payload as Record<string, unknown>;
-      const name = String(payload.name ?? '').trim();
-      if (!name) throw new AppError(400, 'Request has no name');
-
+      // Only creation needs a valid corrected payload. Rejection and linking also
+      // work for older requests containing invalid or obsolete fields.
+      let name = String(request.payload.name ?? '').trim();
+      request.reviewNotes = data.notes?.trim() || null;
       if (data.decision === 'APPROVE') {
+        const validated = CreateCatalogRequestSchema.safeParse({ type: request.type, payload: data.payload ?? request.payload });
+        if (!validated.success) throw new AppError(400, 'Invalid catalog request payload');
+        const payload = normalizeCatalogPayload(validated.data.payload);
+        name = String(payload.name ?? '').trim();
+        if (name.length < 2) throw new AppError(400, 'Request has no name');
+        if (request.type === CatalogRequestType.PRODUCT && typeof payload.unit === 'string' && !canonicalCatalogUnit(payload.unit)) {
+          throw new AppError(400, 'Unsupported product unit', undefined, 'CATALOG_UNIT_INVALID');
+        }
+        request.reviewedPayload = payload;
+        request.resolution = 'CREATED';
         // Serialize catalog creation across distinct requests to avoid race duplicates.
         await manager.query('SELECT pg_advisory_xact_lock($1)', [74321001]);
         if (request.type === CatalogRequestType.LABORATORY) {
           const exists = await manager.getRepository(Laboratory)
-            .createQueryBuilder('laboratory').where('LOWER(TRIM(laboratory.name)) = LOWER(:name)', { name }).getOne();
+            .createQueryBuilder('laboratory').where(catalogIdentitySQL('laboratory.name') + ' = :name', { name: catalogIdentity(name) }).getOne();
           if (exists) throw new AppError(409, 'Laboratory already exists');
-          await manager.save(Laboratory, manager.create(Laboratory, { name }));
+          const created = await manager.save(Laboratory, manager.create(Laboratory, { name }));
+          request.resolvedEntityId = created.id;
         } else if (request.type === CatalogRequestType.CATEGORY) {
           const exists = await manager.getRepository(Category)
-            .createQueryBuilder('category').where('LOWER(TRIM(category.name)) = LOWER(:name)', { name }).getOne();
+            .createQueryBuilder('category').where(catalogIdentitySQL('category.name') + ' = :name', { name: catalogIdentity(name) }).getOne();
           if (exists) throw new AppError(409, 'Category already exists');
-          await manager.save(Category, manager.create(Category, { name }));
+          const created = await manager.save(Category, manager.create(Category, { name }));
+          request.resolvedEntityId = created.id;
         } else {
           const productData = payload as ProductPayload;
           // Match normalized identity even when no barcode is supplied.
           const identity = await manager.getRepository(CatalogProduct).createQueryBuilder('product')
             .leftJoin('product.laboratory', 'laboratory')
-            .where('LOWER(TRIM(product.name)) = LOWER(:name)', { name })
-            .andWhere('LOWER(COALESCE(product.presentation, \'\')) = LOWER(:presentation)', { presentation: productData.presentation ?? '' })
+            .where(catalogIdentitySQL('product.name') + ' = :name', { name: catalogIdentity(name) })
+            .andWhere(catalogIdentitySQL('product.presentation') + ' = :presentation', { presentation: catalogIdentity(productData.presentation ?? '') })
             .andWhere('product.dose IS NOT DISTINCT FROM :dose', { dose: productData.dose ?? null })
-            .andWhere('LOWER(COALESCE(product.unit, \'\')) = LOWER(:unit)', { unit: productData.unit ?? '' });
+            .andWhere(catalogUnitSQL('product.unit') + ' = :unit', { unit: catalogIdentity(productData.unit ?? '') });
           if (productData.barcode) {
             const exists = await manager.findOneBy(CatalogProduct, { barcode: productData.barcode });
             if (exists) throw new AppError(409, 'Barcode already exists');
           }
           let laboratoryId = productData.laboratoryId;
+          if (productData.laboratoryId && productData.parentRequestId) throw new AppError(400, 'Choose one laboratory reference');
           if (productData.parentRequestId) {
+            if (productData.parentRequestId !== request.payload.parentRequestId) throw new AppError(400, 'Cannot change related laboratory request');
             const parent = await repo.findOne({ where: { id: productData.parentRequestId } });
             if (!parent || parent.type !== CatalogRequestType.LABORATORY ||
                 parent.status !== CatalogRequestStatus.APPROVED) {
               throw new AppError(409, 'Related laboratory request must be approved first');
             }
-            const labName = String(parent.payload.name ?? '').trim();
-            const lab = await manager.getRepository(Laboratory)
-              .createQueryBuilder('laboratory').where('LOWER(TRIM(laboratory.name)) = LOWER(:name)', { name: labName }).getOne();
+            const labName = String(parent.reviewedPayload?.name ?? parent.payload.name ?? '').trim();
+            const lab = parent.resolvedEntityId
+              ? await manager.findOneBy(Laboratory, { id: parent.resolvedEntityId })
+              : await manager.getRepository(Laboratory).createQueryBuilder('laboratory')
+                .where(catalogIdentitySQL('laboratory.name') + ' = :name', { name: catalogIdentity(labName) }).getOne();
             if (!lab) throw new AppError(409, 'Approved laboratory not found');
             laboratoryId = lab.id;
           }
@@ -216,6 +244,9 @@ export class CatalogRequestsService {
             laboratory: laboratoryId ? { id: laboratoryId } as Laboratory : null,
             category: productData.categoryId ? { id: productData.categoryId } as Category : null,
           }));
+          request.resolvedEntityId = createdProduct.id;
+          request.reviewedPayload = { ...payload, ...(laboratoryId ? { laboratoryId } : {}) };
+          delete request.reviewedPayload.parentRequestId;
           // Promote approved request images atomically with the catalog product.
           await manager.query('UPDATE "product_images" SET "productId" = $1, "requestId" = NULL WHERE "requestId" = $2', [createdProduct.id, request.id]);
           // The requesting pharmacy receives a private, inactive draft listing.
@@ -229,6 +260,35 @@ export class CatalogRequestsService {
           }));
         }
         request.status = CatalogRequestStatus.APPROVED;
+      } else if (data.decision === 'LINK') {
+        await manager.query('SELECT pg_advisory_xact_lock($1)', [74321001]);
+        if (request.type === CatalogRequestType.PRODUCT) {
+          const product = await manager.findOne(CatalogProduct, { where: { id: data.entityId }, relations: { laboratory: true, category: true } });
+          if (!product) throw new AppError(404, 'Catalog product not found');
+          const source = await repo.findOne({ where: { id: request.id }, relations: { pharmacy: true } });
+          if (!source?.pharmacy) throw new AppError(404, 'Request pharmacy not found');
+          // A link must not replace an existing listing or change stock/price.
+          await manager.query(`INSERT INTO "pharmacy_products" ("pharmacyId", "productId", price, quantity, active)
+            VALUES ($1, $2, NULL, 0, false) ON CONFLICT ("pharmacyId", "productId") DO NOTHING`, [source.pharmacy.id, product.id]);
+          request.reviewedPayload = {
+            name: product.name, description: product.description, barcode: product.barcode,
+            presentation: product.presentation, dose: product.dose, unit: product.unit,
+            laboratoryId: product.laboratory?.id ?? null, categoryId: product.category?.id ?? null,
+          };
+          // Proposed images must not silently replace the existing product's images.
+          await manager.query(`UPDATE "media_assets" SET "state" = 'deleting' WHERE "id" IN (SELECT "assetId" FROM "product_images" WHERE "requestId" = $1)`, [request.id]);
+          await manager.query('DELETE FROM "product_images" WHERE "requestId" = $1', [request.id]);
+        } else {
+          const reference = request.type === CatalogRequestType.LABORATORY
+            ? await manager.findOneBy(Laboratory, { id: data.entityId })
+            : await manager.findOneBy(Category, { id: data.entityId });
+          if (!reference?.name) throw new AppError(404, 'Catalog reference not found');
+          request.reviewedPayload = { name: reference.name };
+        }
+        request.resolvedEntityId = data.entityId;
+        request.resolution = 'LINKED';
+        request.status = CatalogRequestStatus.APPROVED;
+        name = String(request.reviewedPayload.name);
       } else {
         await manager.query(`UPDATE "media_assets" SET "state" = 'deleting' WHERE "id" IN (SELECT "assetId" FROM "product_images" WHERE "requestId" = $1)`, [request.id]);
         await manager.query('DELETE FROM "product_images" WHERE "requestId" = $1', [request.id]);
@@ -255,7 +315,8 @@ export class CatalogRequestsService {
       await manager.getRepository(AuditLog).save({
         action: request.status === CatalogRequestStatus.APPROVED ? 'CATALOG_REQUEST_APPROVED' : 'CATALOG_REQUEST_REJECTED',
         entityType: 'CatalogRequest', entityId: request.id, userId: actor.id,
-        newValues: { type: request.type, status: request.status, reason: request.rejectionReason },
+        oldValues: { payload: request.payload, status: CatalogRequestStatus.PENDING },
+        newValues: { type: request.type, status: request.status, reason: request.rejectionReason, reviewedPayload: request.reviewedPayload, reviewNotes: request.reviewNotes, resolvedEntityId: request.resolvedEntityId, resolution: request.resolution },
       });
       return request;
     });

@@ -41,6 +41,18 @@ export class CatalogRequest {
   @Column({ type: 'jsonb' })
   payload: Record<string, unknown>;
 
+  @Column({ type: 'jsonb', nullable: true })
+  reviewedPayload: Record<string, unknown> | null;
+
+  @Column({ type: 'text', nullable: true })
+  reviewNotes: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  resolvedEntityId: string | null;
+
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  resolution: 'CREATED' | 'LINKED' | null;
+
   @ManyToOne(() => User, {
     nullable: false,
     onDelete: 'RESTRICT',
