@@ -102,6 +102,36 @@ suite('Reservations (isolated PostgreSQL)', () => {
     } finally { await AppDataSource.destroy(); }
   });
 
+  it('marks the complete owned inbox as read, preserves timestamps and isolates other accounts', async () => {
+    const repo = AppDataSource.getRepository(Notification);
+    const auth = 'Bearer ' + jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '5m' });
+    const create = (userId: string, readAt: Date | null = null) => repo.create({
+      userId, type: 'TEST_READ', title: 'Read test', message: 'Test only', readAt,
+    });
+    const alreadyRead = new Date('2025-01-01T00:00:00.000Z');
+    const owned = await repo.save(Array.from({ length: 102 }, () => create(user.id)));
+    const previous = await repo.save(create(user.id, alreadyRead));
+    const foreign = await repo.save(create(other.id));
+    try {
+      await request(app).patch('/api/notifications/read-all').expect(401);
+      await request(app).patch('/api/notifications/' + foreign.id + '/read').set('Authorization', auth).expect(404);
+      await request(app).patch('/api/notifications/' + owned[0].id + '/read').set('Authorization', auth).expect(200);
+      const firstRead = (await repo.findOneByOrFail({ id: owned[0].id })).readAt;
+      await request(app).patch('/api/notifications/' + owned[0].id + '/read').set('Authorization', auth).expect(200);
+      const response = await request(app).patch('/api/notifications/read-all').set('Authorization', auth).expect(200);
+      expect(response.body).toEqual({ success: true, updated: 101 });
+      const unread = await request(app).get('/api/notifications?unread=true').set('Authorization', auth).expect(200);
+      expect(unread.body).toMatchObject({ total: 0, data: [] });
+      expect((await repo.findOneByOrFail({ id: owned[0].id })).readAt).toEqual(firstRead);
+      expect((await repo.findOneByOrFail({ id: previous.id })).readAt).toEqual(alreadyRead);
+      expect((await repo.findOneByOrFail({ id: foreign.id })).readAt).toBeNull();
+      const retry = await request(app).patch('/api/notifications/read-all').set('Authorization', auth).expect(200);
+      expect(retry.body).toEqual({ success: true, updated: 0 });
+    } finally {
+      await repo.delete([...owned.map(n => n.id), previous.id, foreign.id]);
+    }
+  });
+
   it('rejects unauthenticated and cross-pharmacy HTTP requests', async () => {
     const token = jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '5m' });
     expect((await request(app).get('/api/orders/me')).status).toBe(401);
