@@ -144,6 +144,10 @@ suite('Reservations (isolated PostgreSQL)', () => {
     const foreign = await pharmacies.save({ name: 'Inventory foreign', adress: 'Test' });
     const staff = await users.save({ username: randomUUID(), email: randomUUID() + '@example.test', password: 'test-only', role: staffRole, pharmacy: own });
     const catalog = await products.save([{ name: 'Ácido test' }, { name: 'Beta test' }, { name: 'Gamma test' }]);
+    const searchPrefix = 'Ácsearch' + randomUUID().slice(0, 8);
+    const extra = await products.save(Array.from({ length: 23 }, (_, i) => ({
+      name: searchPrefix + ' ' + String(i).padStart(2, '0'), presentation: 'Inventory selector package',
+    })));
     const rows = await inventory.save([
       { pharmacy: own, product: catalog[0], quantity: 2, active: true, price: '10.00' },
       { pharmacy: own, product: catalog[1], quantity: 0, active: false, price: null },
@@ -154,6 +158,29 @@ suite('Reservations (isolated PostgreSQL)', () => {
     const path = '/api/pharmacy-inventory';
     const get = (query = '') => request(app).get(path + '/page' + query).set('Authorization', auth);
     try {
+      const available = (query: string) => request(app).get(path + '/catalog/search' + query).set('Authorization', auth);
+      const q = encodeURIComponent(searchPrefix.replace('Á', 'a'));
+      const first = (await available('?search=' + q).expect(200)).body;
+      expect(first.data).toHaveLength(20);
+      expect(first.pagination).toEqual({ page: 1, limit: 20, hasMore: true });
+      const second = (await available('?search=' + q + '&page=2').expect(200)).body;
+      expect(second.data).toHaveLength(3);
+      expect(second.pagination.hasMore).toBe(false);
+      expect(new Set([...first.data, ...second.data].map((row: CatalogProduct) => row.id)).size).toBe(23);
+      const excluded = (await available('?search=acido%20test').expect(200)).body;
+      expect(excluded.data.some((row: CatalogProduct) => row.id === catalog[0].id)).toBe(false);
+      const foreignOnly = await inventory.save({ pharmacy: foreign, product: extra[0], quantity: 1, active: false });
+      rows.push(foreignOnly);
+      expect((await available('?search=' + q).expect(200)).body.data[0].id).toBe(extra[0].id);
+      await available('?search=' + q + '&pharmacyId=' + foreign.id).expect(403);
+      await available('?search=a').expect(400);
+      await available('?search=abc&limit=21').expect(400);
+      await request(app).get(path + '/catalog/search?search=abc').expect(401);
+      const added = (await request(app).post(path).set('Authorization', auth).send({ productId: extra[0].id, active: false }).expect(201)).body;
+      rows.push(added);
+      expect((await available('?search=' + q).expect(200)).body.data.some((row: CatalogProduct) => row.id === extra[0].id)).toBe(false);
+      await request(app).post(path).set('Authorization', auth).send({ productId: extra[0].id }).expect(409);
+      await inventory.delete(added.id);
       const page = (await get('?page=99&limit=2&sort=stock_asc').expect(200)).body;
       expect(page).toMatchObject({ total: 3, page: 2, totalPages: 2, summary: { total: 3, active: 2, inactive: 1, low: 1, out: 1, unpriced: 1 }, lowStockThreshold: 5 });
       expect(page.listings.map((row: PharmacyProduct) => row.id)).toEqual([rows[2].id]);
@@ -172,7 +199,7 @@ suite('Reservations (isolated PostgreSQL)', () => {
     } finally {
       await AppDataSource.getRepository(AuditLog).delete({ userId: staff.id });
       await inventory.delete(rows.map(row => row.id));
-      await products.delete(catalog.map(product => product.id));
+      await products.delete([...catalog, ...extra].map(product => product.id));
       await users.delete(staff.id);
       await pharmacies.delete([own.id, foreign.id]);
       if (!existing) await roles.delete(staffRole.id);

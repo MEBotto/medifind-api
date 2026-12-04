@@ -1,3 +1,5 @@
+import { QueryFailedError } from 'typeorm';
+import { inventorySearchPattern, normalizeCatalogSearchField } from './inventory-search';
 import { productImages, presentProduct } from '@/media/services/MediaPresentation';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
@@ -5,7 +7,7 @@ import { AuditLog } from '@/audit/models/AuditLog';
 import { Pharmacy } from '@/pharmacies/models/Pharmacy';
 import { CatalogProduct } from '../models/CatalogProduct';
 import { PharmacyProduct } from '../models/PharmacyProduct';
-import { AddInventoryDTO, UpdateInventoryDTO, InventoryPageQuery } from '../dtos/pharmacy-inventory.dto';
+import { AddInventoryDTO, UpdateInventoryDTO, InventoryPageQuery, InventoryCatalogSearchQuery } from '../dtos/pharmacy-inventory.dto';
 import { ProductActor, resolveProductPharmacy } from './ProductsService';
 
 const LOW_STOCK_THRESHOLD = 5;
@@ -73,6 +75,32 @@ export class PharmacyInventoryService {
     return listings.map(listing => ({ ...listing, product: presentProduct(listing.product, galleries) }));
   }
 
+  async searchAvailableCatalog(actor: ProductActor, filters: InventoryCatalogSearchQuery) {
+    const pharmacyId = resolveProductPharmacy(actor, filters.pharmacyId);
+    const pattern = inventorySearchPattern(filters.search);
+    const normalize = normalizeCatalogSearchField;
+    return AppDataSource.transaction('REPEATABLE READ', async manager => {
+      // Candidate subqueries allow PostgreSQL to use trigram indexes on individual tables.
+      const query = manager.getRepository(CatalogProduct).createQueryBuilder('product')
+        .leftJoinAndSelect('product.laboratory', 'laboratory')
+        .leftJoinAndSelect('product.category', 'category')
+        .where(`NOT EXISTS (SELECT 1 FROM "pharmacy_products" owned WHERE owned."pharmacyId" = :pharmacyId AND owned."productId" = product.id)`, { pharmacyId })
+        .andWhere(`(${['product.name', 'product.barcode', 'product.presentation'].map(field => normalize(field) + ' LIKE :pattern').join(' OR ')}
+          OR product."laboratoryId" IN (SELECT lab.id FROM "laboratories" lab WHERE ${normalize('lab.name')} LIKE :pattern)
+          OR product."categoryId" IN (SELECT cat.id FROM "categories" cat WHERE ${normalize('cat.name')} LIKE :pattern))`, { pattern })
+        .orderBy('product.name', 'ASC').addOrderBy('product.id', 'ASC')
+        .skip((filters.page - 1) * filters.limit).take(filters.limit + 1);
+      const products = await query.getMany();
+      const hasMore = products.length > filters.limit && filters.page < 100;
+      const data = products.slice(0, filters.limit);
+      const galleries = await productImages(data.map(product => product.id), manager);
+      return {
+        data: data.map(product => presentProduct(product, galleries)),
+        pagination: { page: filters.page, limit: filters.limit, hasMore },
+      };
+    });
+  }
+
   async catalog(search?: string): Promise<CatalogProduct[]> {
     const repo = AppDataSource.getRepository(CatalogProduct);
     const query = repo.createQueryBuilder('product')
@@ -95,9 +123,18 @@ export class PharmacyInventoryService {
       const repo = manager.getRepository(PharmacyProduct);
       const exists = await repo.findOne({ where: { pharmacy: { id: pharmacyId }, product: { id: product.id } } });
       if (exists) throw new AppError(409, 'Product already listed in pharmacy');
-      const listing = await repo.save(repo.create({
-        pharmacy, product, price: data.price ?? null, quantity: data.quantity ?? 0, active: data.active ?? false,
-      }));
+      let listing: PharmacyProduct;
+      try {
+        listing = await repo.save(repo.create({
+          pharmacy, product, price: data.price ?? null, quantity: data.quantity ?? 0, active: data.active ?? false,
+        }));
+      } catch (error) {
+        if (error instanceof QueryFailedError && error.driverError?.code === '23505' &&
+          error.driverError?.constraint === 'UQ_pharmacy_products_pharmacy_product') {
+          throw new AppError(409, 'Product already listed in pharmacy');
+        }
+        throw error;
+      }
       await manager.getRepository(AuditLog).save({
         action: 'PHARMACY_INVENTORY_ADDED', entityType: 'PharmacyProduct', entityId: listing.id,
         userId: actor.id, pharmacyId, newValues: { productId: product.id, price: listing.price, quantity: listing.quantity, active: listing.active },
