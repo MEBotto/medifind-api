@@ -220,6 +220,8 @@ suite('Reservations (isolated PostgreSQL)', () => {
     const makeStaff = (assigned: Pharmacy) => users.save({ username: randomUUID(), email: randomUUID() + '@example.test', password: 'test-only', role: staffRole, pharmacy: assigned });
     const staff = await makeStaff(own);
     const outsider = await makeStaff(foreign);
+    const adminRole = await roles.findOneByOrFail({ code: 'ADMIN' });
+    const reviewer = await users.save({ username: randomUUID(), email: randomUUID() + '@example.test', password: 'test-only', role: adminRole });
     const auth = (account: User) => 'Bearer ' + jwt.sign({ id: account.id, email: account.email }, getJwtSecret(), { expiresIn: '5m' });
     const path = '/api/catalog-requests';
     const name = 'ÁcLab' + randomUUID();
@@ -241,6 +243,25 @@ suite('Reservations (isolated PostgreSQL)', () => {
       await request(app).post('/api/categorys').set('Authorization', auth(staff)).send({ name: 'Bypass' }).expect(403);
       await request(app).post('/api/laboratorys').set('Authorization', auth(staff)).send({ name: 'Bypass' }).expect(403);
       await request(app).patch(path + '/' + created.id + '/review').set('Authorization', auth(staff)).send({ decision: 'APPROVE' }).expect(403);
+      const proposed = (await submit(staff).send({ type: 'LABORATORY', payload: { name: 'Wrong ' + name } }).expect(201)).body;
+      const linked = (await request(app).patch(path + '/' + proposed.id + '/review').set('Authorization', auth(reviewer))
+        .send({ decision: 'LINK', entityId: lab.id, notes: 'Existing laboratory' }).expect(200)).body;
+      expect(linked).toMatchObject({ status: 'APPROVED', resolution: 'LINKED', resolvedEntityId: lab.id, reviewedPayload: { name }, payload: { name: 'Wrong ' + name } });
+      await submit(staff).send({ type: 'LABORATORY', payload: { name: name.toUpperCase() } }).expect(409);
+      const corrected = (await submit(staff).send({ type: 'PRODUCT', payload: { name: 'wrong ' + name, unit: 'MG', dose: 400, laboratoryId: lab.id } }).expect(201)).body;
+      const approved = (await request(app).patch(path + '/' + corrected.id + '/review').set('Authorization', auth(reviewer))
+        .send({ decision: 'APPROVE', payload: { name: 'Correct ' + name, unit: 'mg', dose: 400, laboratoryId: lab.id } }).expect(200)).body;
+      expect(approved).toMatchObject({ resolution: 'CREATED', payload: { name: 'wrong ' + name, unit: 'MG' }, reviewedPayload: { name: 'Correct ' + name, unit: 'mg' } });
+      const listingRepo = AppDataSource.getRepository(PharmacyProduct);
+      const listing = await listingRepo.findOneOrFail({ where: { product: { id: approved.resolvedEntityId }, pharmacy: { id: own.id } } });
+      expect(listing).toMatchObject({ active: false, quantity: 0, price: null });
+      await listingRepo.update(listing.id, { quantity: 9, active: true, price: '15.00' });
+      const another = (await submit(staff).send({ type: 'PRODUCT', payload: { name: 'Another ' + name } }).expect(201)).body;
+      await request(app).patch(path + '/' + another.id + '/review').set('Authorization', auth(reviewer))
+        .send({ decision: 'LINK', entityId: approved.resolvedEntityId }).expect(200);
+      expect(await listingRepo.findOneByOrFail({ id: listing.id })).toMatchObject({ active: true, quantity: 9, price: '15.00' });
+      await listingRepo.delete(listing.id);
+      await AppDataSource.getRepository(CatalogProduct).delete(approved.resolvedEntityId);
     } finally {
       const rows = await requests.find({ where: [{ pharmacy: { id: own.id } }, { pharmacy: { id: foreign.id } }] });
       for (const row of rows) {
@@ -249,7 +270,7 @@ suite('Reservations (isolated PostgreSQL)', () => {
         await requests.delete(row.id);
       }
       await labs.delete(lab.id);
-      await users.delete([staff.id, outsider.id]);
+      await users.delete([staff.id, outsider.id, reviewer.id]);
       await pharmacies.delete([own.id, foreign.id]);
     }
   });
