@@ -40,6 +40,9 @@ export class Notification {
   @Column({ type: 'uuid', nullable: true })
   catalogRequestId: string | null;
 
+  @Column({ type: 'uuid', nullable: true })
+  orderId: string | null;
+
   @Column({ type: 'timestamptz', nullable: true })
   readAt: Date | null;
 

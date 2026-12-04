@@ -16,6 +16,7 @@ import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { Customer } from '@/customers/models/Customer';
 import { Order, OrderState } from './models/Order';
 import { OrderItem } from './models/OrderItem';
+import { Notification } from '@/notifications/models/Notification';
 import { AuditLog } from '@/audit/models/AuditLog';
 import CheckoutService from './services/CheckoutService';
 import CancelOrderService from './services/CancelOrderService';
@@ -306,12 +307,17 @@ suite('Reservations (isolated PostgreSQL)', () => {
       expect(outside.body.data).toMatchObject({ total: 0, stateCounts: { pending: 0 } });
       await request(app).get(path + '?dateFrom=2026-02-30').set('Authorization', auth).expect(400);
       await request(app).get('/api/orders/pharmacy/' + foreign.id).set('Authorization', auth).expect(403);
+      const notifications = AppDataSource.getRepository(Notification);
+      expect(await notifications.countBy({ orderId, userId: actor.id, type: 'ORDER_PENDING' })).toBe(1);
+      expect(await notifications.countBy({ orderId, userId: user.id, type: 'ORDER_PENDING' })).toBe(1);
+      expect(await notifications.countBy({ orderId, userId: other.id })).toBe(0);
       const original = await request(app).get(path + '/' + orderId).set('Authorization', auth).expect(200);
       expect(original.body.data.activity).toEqual([expect.objectContaining({ kind: 'registered', state: null })]);
       await request(app).get('/api/orders/pharmacy/' + foreign.id + '/' + orderId).set('Authorization', auth).expect(403);
       await request(app).patch(path + '/' + orderId + '/state').set('Authorization', auth).send({ state: 'delivered' }).expect(409);
       await request(app).patch(path + '/' + orderId + '/state').set('Authorization', auth).send({ state: 'preparing' }).expect(200);
       await request(app).patch(path + '/' + orderId + '/state').set('Authorization', auth).send({ state: 'preparing' }).expect(200);
+      expect(await notifications.countBy({ orderId, userId: user.id, type: 'ORDER_PREPARING' })).toBe(1);
       const preparing = await request(app).get(path + '/' + orderId).set('Authorization', auth).expect(200);
       expect(preparing.body.data.activity).toEqual([expect.objectContaining({ kind: 'registered' }), expect.objectContaining({ kind: 'state_changed', state: 'preparing', actor: { kind: 'staff', username: actor.username } })]);
       await expect(cancellation.cancel(user.id, orderId, 'Too late')).rejects.toThrow();
@@ -322,6 +328,10 @@ suite('Reservations (isolated PostgreSQL)', () => {
       const empty = await request(app).get(path + '?state=pending&search=' + orderId).set('Authorization', auth).expect(200);
       expect(empty.body.data).toMatchObject({ total: 0, totalPages: 0, stateCounts: { cancelled: 1 } });
       expect((await new CustomerOrdersRepository().findById(user.id, orderId))?.state).toBe(OrderState.CANCELLED);
+      expect(await notifications.countBy({ orderId, userId: actor.id, type: 'ORDER_CANCELLED' })).toBe(1);
+      expect(await notifications.countBy({ orderId, userId: user.id, type: 'ORDER_CANCELLED' })).toBe(1);
+      const inbox = await request(app).get('/api/notifications').set('Authorization', auth).expect(200);
+      expect(inbox.body.data.some((entry: Notification) => entry.orderId === orderId && entry.type === 'ORDER_CANCELLED')).toBe(true);
       const cancelled = await request(app).get(path + '/' + orderId).set('Authorization', auth).expect(200);
       expect(cancelled.body.data.activity).toEqual([expect.objectContaining({ kind: 'registered' }), expect.objectContaining({ kind: 'state_changed', state: 'preparing' }), expect.objectContaining({ kind: 'cancelled', state: 'cancelled', actor: { kind: 'staff', username: actor.username } })]);
     } finally {
