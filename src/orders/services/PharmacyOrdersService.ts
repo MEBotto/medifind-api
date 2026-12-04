@@ -3,7 +3,8 @@ import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { EntityManager } from 'typeorm';
 import { AuditLog } from '@/audit/models/AuditLog';
-import type { CustomerOrdersQuery } from '../dtos/customer-orders-query.dto';
+import type { PharmacyOrdersQuery } from '../dtos/pharmacy-orders-query.dto';
+import { getPharmacyOrderActivity } from './PharmacyOrderActivityService';
 import { Order, OrderState } from '../models/Order';
 
 import { canPharmacyTransition } from '../utils/order-transitions';
@@ -36,10 +37,13 @@ export default class PharmacyOrdersService {
     };
   }
 
-  async findPage(pharmacyId: string, filters: CustomerOrdersQuery) {
+  async findPage(pharmacyId: string, filters: PharmacyOrdersQuery) {
     return AppDataSource.transaction('REPEATABLE READ', async manager => {
       const owned = this.query(pharmacyId, manager);
       const matching = owned.clone();
+      // Orders.date is a legacy timestamp without time zone; use the stored calendar dates.
+      if (filters.dateFrom) matching.andWhere('orders.date >= CAST(:dateFrom AS date)', { dateFrom: filters.dateFrom });
+      if (filters.dateTo) matching.andWhere("orders.date < CAST(:dateTo AS date) + INTERVAL '1 day'", { dateTo: filters.dateTo });
       const search = filters.search.trim();
       const exactNumber = /^#\s*(\d+)$/.exec(search);
       if (exactNumber) {
@@ -55,7 +59,7 @@ export default class PharmacyOrdersService {
       const stateCounts = { pending: 0, preparing: 0, ready: 0, delivered: 0, cancelled: 0 };
       for (const group of groups) stateCounts[group.state] = Number(group.count);
       const searchTotal = Object.values(stateCounts).reduce((sum, value) => sum + value, 0);
-      const historyTotal = search ? await owned.getCount() : searchTotal;
+      const historyTotal = search || filters.dateFrom || filters.dateTo ? await owned.getCount() : searchTotal;
       const total = filters.state ? stateCounts[filters.state] : searchTotal;
       const totalPages = Math.ceil(total / filters.limit);
       const page = Math.min(filters.page, Math.max(1, totalPages));
@@ -76,7 +80,9 @@ export default class PharmacyOrdersService {
   }
 
   async detail(pharmacyId: string, id: string) {
-    const order = await this.query(pharmacyId).andWhere('orders.id = :id', { id })
+    return AppDataSource.transaction('REPEATABLE READ', async manager => {
+    const order = await this.query(pharmacyId, manager).andWhere('orders.id = :id', { id })
+      .leftJoin('orders.voidedByUser', 'voidedByUser').addSelect('voidedByUser.id')
       .leftJoin('orders.items', 'item')
       .leftJoin('item.listing', 'listing')
       .leftJoin('listing.product', 'catalogProduct')
@@ -84,10 +90,12 @@ export default class PharmacyOrdersService {
       .getOne();
     if (!order) throw new AppError(404, 'Order not found');
     const galleries = await productImages(order.items.flatMap(item => item.listing?.product?.id ? [item.listing.product.id] : []));
-    return { ...this.serialize(order), items: order.items.map(item => ({
+    const activity = await getPharmacyOrderActivity(manager, pharmacyId, order);
+    return { ...this.serialize(order), activity, items: order.items.map(item => ({
       id: item.id, amount: item.amount, productName: item.productName, price: item.unitPrice,
       listingId: item.listing?.id ?? null, estimatedUnitPrice: item.unitPrice, imageUrl: galleries.get(item.listing?.product?.id ?? '')?.[0]?.imageUrl ?? null,
     })) };
+    });
   }
 
   async transition(pharmacyId: string, id: string, state: OrderState, actorId?: string) {

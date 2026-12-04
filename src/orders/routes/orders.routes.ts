@@ -12,6 +12,7 @@ import CancelOrderService from '../services/CancelOrderService';
 import PharmacyOrdersService from '../services/PharmacyOrdersService';
 import { OrderState } from '../models/Order';
 import { CustomerOrdersQuerySchema } from '../dtos/customer-orders-query.dto';
+import { PharmacyOrdersQuerySchema } from '../dtos/pharmacy-orders-query.dto';
 
 const pharmacyOrders = new PharmacyOrdersService();
 const cancellation = new CancelOrderService();
@@ -60,7 +61,7 @@ const pharmacyOrderParams = pharmacyParams.extend({ id: z.string().uuid() });
 router.get('/pharmacy/:pharmacyId', requirePharmacyAccess, async (req, res, next) => {
   try {
     const params = pharmacyParams.safeParse(req.params);
-    const query = CustomerOrdersQuerySchema.safeParse(req.query);
+    const query = PharmacyOrdersQuerySchema.safeParse(req.query);
     if (!params.success || !query.success) { sendError(res, 'Invalid order filters', 400); return; }
     res.setHeader('Cache-Control', 'no-store');
     sendSuccess(res, await pharmacyOrders.findPage(params.data.pharmacyId, query.data));
@@ -71,6 +72,7 @@ router.get('/pharmacy/:pharmacyId/:id', requirePharmacyAccess, async (req, res, 
   try {
     const params = pharmacyOrderParams.safeParse(req.params);
     if (!params.success) { sendError(res, 'Invalid order ID', 400); return; }
+    res.setHeader('Cache-Control', 'no-store');
     sendSuccess(res, await pharmacyOrders.detail(params.data.pharmacyId, params.data.id));
   } catch (error) { next(error); }
 });
