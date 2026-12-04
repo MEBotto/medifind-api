@@ -1,3 +1,6 @@
+import { In } from 'typeorm';
+import { presentCatalogRequest } from './catalog-request-presentation';
+import { normalizeCatalogSearchField, inventorySearchPattern } from './inventory-search';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { AuditLog } from '@/audit/models/AuditLog';
@@ -10,7 +13,7 @@ import { Category } from '../models/Category';
 import { Laboratory } from '../models/Laboratory';
 import { CatalogProduct } from '../models/CatalogProduct';
 import { CatalogRequest, CatalogRequestStatus, CatalogRequestType } from '../models/CatalogRequest';
-import { CreateCatalogRequestDTO, ReviewCatalogRequestDTO } from '../dtos/catalog-request.dto';
+import { CreateCatalogRequestDTO, ReviewCatalogRequestDTO, CatalogRequestPageQuery, CatalogReferenceSearchQuery } from '../dtos/catalog-request.dto';
 import { ProductActor } from './ProductsService';
 import { CreateCatalogRequestSchema } from '../dtos/catalog-request.dto';
 
@@ -27,6 +30,12 @@ export class CatalogRequestsService {
       if (!pharmacy) throw new AppError(404, 'Pharmacy not found');
       const user = await manager.findOneBy(User, { id: actor.id });
       if (!user) throw new AppError(401, 'User not found');
+      if (data.type === CatalogRequestType.PRODUCT) {
+        if (data.payload.laboratoryId && data.payload.parentRequestId) throw new AppError(400, 'Choose one laboratory reference');
+        if (data.payload.laboratoryId && !await manager.findOneBy(Laboratory, { id: data.payload.laboratoryId })) throw new AppError(400, 'Laboratory not found');
+        if (data.payload.categoryId && !await manager.findOneBy(Category, { id: data.payload.categoryId })) throw new AppError(400, 'Category not found');
+        if (data.payload.barcode && await manager.findOneBy(CatalogProduct, { barcode: data.payload.barcode })) throw new AppError(409, 'Barcode already exists');
+      }
       let parentRequest: CatalogRequest | null = null;
       if (data.type === CatalogRequestType.PRODUCT && data.payload.parentRequestId) {
         parentRequest = await manager.findOne(CatalogRequest, {
@@ -39,6 +48,22 @@ export class CatalogRequestsService {
         }
       }
       const repo = manager.getRepository(CatalogRequest);
+      // Serialize new requests from the same pharmacy to reject duplicate pending submissions.
+      await manager.query('SELECT pg_advisory_xact_lock(74321002, hashtext($1))', [pharmacy.id]);
+      const duplicate = repo.createQueryBuilder('request')
+        .where('request."pharmacyId" = :pharmacyId AND request.status = :status AND request.type = :type',
+          { pharmacyId: pharmacy.id, status: CatalogRequestStatus.PENDING, type: data.type });
+      if (data.type === CatalogRequestType.PRODUCT && data.payload.barcode) {
+        duplicate.andWhere("request.payload->>'barcode' = :barcode", { barcode: data.payload.barcode });
+      } else {
+        duplicate.andWhere("lower(trim(request.payload->>'name')) = lower(:name)", { name: data.payload.name });
+        if (data.type === CatalogRequestType.PRODUCT) {
+          for (const key of ['presentation', 'dose', 'unit', 'laboratoryId', 'parentRequestId'] as const) {
+            duplicate.andWhere(`lower(COALESCE(request.payload->>'${key}', '')) = lower(:${key})`, { [key]: String(data.payload[key] ?? '') });
+          }
+        }
+      }
+      if (await duplicate.getOne()) throw new AppError(409, 'A matching request is already pending');
       const request = await repo.save(repo.create({
         type: data.type, status: CatalogRequestStatus.PENDING,
         payload: data.payload, pharmacy, requestedBy: user, parentRequest,
@@ -59,6 +84,50 @@ export class CatalogRequestsService {
       });
       return request;
     });
+  }
+
+  async findPage(actor: ProductActor, filters: CatalogRequestPageQuery) {
+    if (actor.role !== 'ADMIN' && (actor.role !== 'PHARMACIST' || !actor.pharmacyId)) throw new AppError(403, 'Catalog access denied');
+    return AppDataSource.transaction('REPEATABLE READ', async manager => {
+      const owned = manager.getRepository(CatalogRequest).createQueryBuilder('request');
+      if (actor.role !== 'ADMIN') owned.where('request."pharmacyId" = :pharmacyId', { pharmacyId: actor.pharmacyId });
+      const counts = await owned.clone().select('request.status', 'status').addSelect('COUNT(*)', 'count')
+        .groupBy('request.status').getRawMany<{ status: CatalogRequestStatus; count: string }>();
+      const summary = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
+      for (const row of counts) summary[row.status] = Number(row.count);
+      const matching = owned.clone();
+      if (filters.status) matching.andWhere('request.status = :status', { status: filters.status });
+      if (filters.type) matching.andWhere('request.type = :type', { type: filters.type });
+      if (filters.search) matching.andWhere("strpos(" + normalizeCatalogSearchField("request.payload->>'name'") + ", " + normalizeCatalogSearchField(':search') + ") > 0", { search: filters.search });
+      const total = await matching.getCount();
+      const totalPages = Math.ceil(total / filters.limit);
+      const page = Math.min(filters.page, Math.max(1, totalPages));
+      const direction = filters.sort === 'oldest' ? 'ASC' : 'DESC';
+      const requests = total ? await matching.leftJoinAndSelect('request.pharmacy', 'pharmacy')
+        .leftJoinAndSelect('request.parentRequest', 'parent')
+        .orderBy('request.createdAt', direction).addOrderBy('request.id', direction)
+        .skip((page - 1) * filters.limit).take(filters.limit).getMany() : [];
+      const ids = (key: string) => [...new Set(requests.map(r => r.payload[key]).filter((id): id is string =>
+        typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))];
+      const labs = await manager.findBy(Laboratory, { id: In(ids('laboratoryId')) });
+      const categories = await manager.findBy(Category, { id: In(ids('categoryId')) });
+      return { requests: requests.map(request => ({
+        ...presentCatalogRequest(request),
+        laboratoryName: labs.find(lab => lab.id === request.payload.laboratoryId)?.name ?? null,
+        categoryName: categories.find(category => category.id === request.payload.categoryId)?.name ?? null,
+      })), page, limit: filters.limit, total, totalPages, summary };
+    });
+  }
+
+  async searchReferences(actor: ProductActor, filters: CatalogReferenceSearchQuery) {
+    if (actor.role !== 'ADMIN' && (actor.role !== 'PHARMACIST' || !actor.pharmacyId)) throw new AppError(403, 'Catalog access denied');
+    const entity = filters.type === 'LABORATORY' ? Laboratory : Category;
+    const rows = await AppDataSource.getRepository(entity).createQueryBuilder('reference')
+      .select(['reference.id', 'reference.name'])
+      .where(normalizeCatalogSearchField('reference.name') + ' LIKE :pattern', { pattern: inventorySearchPattern(filters.search) })
+      .orderBy('reference.name', 'ASC').addOrderBy('reference.id', 'ASC')
+      .skip((filters.page - 1) * filters.limit).take(filters.limit + 1).getMany();
+    return { data: rows.slice(0, filters.limit), pagination: { page: filters.page, limit: filters.limit, hasMore: rows.length > filters.limit && filters.page < 100 } };
   }
 
   async list(actor: ProductActor, status?: CatalogRequestStatus): Promise<CatalogRequest[]> {

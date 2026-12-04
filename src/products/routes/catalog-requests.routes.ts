@@ -3,17 +3,48 @@ import { authenticateJWT, requireRole, AuthRequest } from '@/middleware/auth.mid
 import { validate } from '@/middleware/validation.middleware';
 import { AppError } from '@/middleware/error.middleware';
 import { CatalogRequestStatus } from '../models/CatalogRequest';
-import { CreateCatalogRequestSchema, ReviewCatalogRequestSchema } from '../dtos/catalog-request.dto';
+import { CreateCatalogRequestSchema, ReviewCatalogRequestSchema, CatalogRequestPageSchema, CatalogReferenceSearchSchema } from '../dtos/catalog-request.dto';
 import { CatalogRequestsService } from '../services/CatalogRequestsService';
 
+import { presentCatalogRequest } from '../services/catalog-request-presentation';
+import { InventorySearchLimiter } from '../services/inventory-search';
+
 const router = Router();
+const limiter = new InventorySearchLimiter();
 const service = new CatalogRequestsService();
 
 router.post('/', authenticateJWT, requireRole('PHARMACIST'), validate(CreateCatalogRequestSchema),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.user) throw new AppError(401, 'Authentication required');
-      res.status(201).json(await service.create(req.body, req.user));
+      res.status(201).json(presentCatalogRequest(await service.create(req.body, req.user)));
+    } catch (error) { next(error); }
+  });
+
+router.get('/page', authenticateJWT, requireRole('ADMIN', 'PHARMACIST'),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) throw new AppError(401, 'Authentication required');
+      const parsed = CatalogRequestPageSchema.safeParse(req.query);
+      if (!parsed.success) throw new AppError(400, 'Invalid request filters');
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await service.findPage(req.user, parsed.data));
+    } catch (error) { next(error); }
+  });
+
+router.get('/references/search', authenticateJWT, requireRole('PHARMACIST', 'ADMIN'),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) throw new AppError(401, 'Authentication required');
+      const parsed = CatalogReferenceSearchSchema.safeParse(req.query);
+      if (!parsed.success) throw new AppError(400, 'Invalid reference search');
+      const retry = limiter.consume(req.user.id);
+      if (retry) {
+        res.setHeader('Retry-After', String(retry));
+        throw new AppError(429, 'Too many searches');
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await service.searchReferences(req.user, parsed.data));
     } catch (error) { next(error); }
   });
 
@@ -26,7 +57,8 @@ router.get('/', authenticateJWT, requireRole('ADMIN', 'PHARMACIST'),
           !Object.values(CatalogRequestStatus).includes(rawStatus as CatalogRequestStatus))) {
         throw new AppError(400, 'Invalid status');
       }
-      res.json(await service.list(req.user, rawStatus as CatalogRequestStatus | undefined));
+      res.setHeader('Cache-Control', 'no-store');
+      res.json((await service.list(req.user, rawStatus as CatalogRequestStatus | undefined)).map(presentCatalogRequest));
     } catch (error) { next(error); }
   });
 
@@ -34,7 +66,7 @@ router.patch('/:id/review', authenticateJWT, requireRole('ADMIN'), validate(Revi
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.user) throw new AppError(401, 'Authentication required');
-      res.json(await service.review(req.params.id, req.body, req.user));
+      res.json(presentCatalogRequest(await service.review(req.params.id, req.body, req.user)));
     } catch (error) { next(error); }
   });
 

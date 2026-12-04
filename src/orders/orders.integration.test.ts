@@ -11,6 +11,8 @@ import AppDataSource from '@/data-source';
 import { Role } from '@/roles/models/Role';
 import { User } from '@/users/models/User';
 import { Pharmacy } from '@/pharmacies/models/Pharmacy';
+import { CatalogRequest } from '@/products/models/CatalogRequest';
+import { Laboratory } from '@/products/models/Laboratory';
 import { CatalogProduct } from '@/products/models/CatalogProduct';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { Customer } from '@/customers/models/Customer';
@@ -203,6 +205,52 @@ suite('Reservations (isolated PostgreSQL)', () => {
       await users.delete(staff.id);
       await pharmacies.delete([own.id, foreign.id]);
       if (!existing) await roles.delete(staffRole.id);
+    }
+  });
+
+  it('creates and paginates pharmacy catalog requests without exposing credentials', async () => {
+    const roles = AppDataSource.getRepository(Role);
+    const users = AppDataSource.getRepository(User);
+    const pharmacies = AppDataSource.getRepository(Pharmacy);
+    const requests = AppDataSource.getRepository(CatalogRequest);
+    const labs = AppDataSource.getRepository(Laboratory);
+    const staffRole = await roles.findOneByOrFail({ code: 'PHARMACIST' });
+    const own = await pharmacies.save({ name: 'Request test', adress: 'Test' });
+    const foreign = await pharmacies.save({ name: 'Foreign request test', adress: 'Test' });
+    const makeStaff = (assigned: Pharmacy) => users.save({ username: randomUUID(), email: randomUUID() + '@example.test', password: 'test-only', role: staffRole, pharmacy: assigned });
+    const staff = await makeStaff(own);
+    const outsider = await makeStaff(foreign);
+    const auth = (account: User) => 'Bearer ' + jwt.sign({ id: account.id, email: account.email }, getJwtSecret(), { expiresIn: '5m' });
+    const path = '/api/catalog-requests';
+    const name = 'ÁcLab' + randomUUID();
+    const lab = await labs.save({ name });
+    const submit = (account: User) => request(app).post(path).set('Authorization', auth(account));
+    try {
+      const created = (await submit(staff).send({ type: 'PRODUCT', payload: { name: 'New test product', laboratoryId: lab.id } }).expect(201)).body;
+      expect(created.requestedBy).toBeUndefined();
+      expect(created.status).toBe('PENDING');
+      await submit(staff).send({ type: 'PRODUCT', payload: { name: 'New test product', laboratoryId: lab.id } }).expect(409);
+      await submit(staff).send({ type: 'CATEGORY', payload: { name: 'Test category' } }).expect(201);
+      await submit(outsider).send({ type: 'LABORATORY', payload: { name: 'Foreign lab' } }).expect(201);
+      const page = (await request(app).get(path + '/page?type=PRODUCT&limit=1').set('Authorization', auth(staff)).expect(200)).body;
+      expect(page).toMatchObject({ total: 1, summary: { PENDING: 2, APPROVED: 0, REJECTED: 0 } });
+      expect(page.requests[0]).toMatchObject({ id: created.id, laboratoryName: name });
+      const refs = (await request(app).get(path + '/references/search?type=LABORATORY&search=' + encodeURIComponent(name.replace('Á', 'a'))).set('Authorization', auth(staff)).expect(200)).body;
+      expect(refs.data).toContainEqual({ id: lab.id, name });
+      await request(app).get(path + '/page').set('Authorization', auth(user)).expect(403);
+      await request(app).post('/api/categorys').set('Authorization', auth(staff)).send({ name: 'Bypass' }).expect(403);
+      await request(app).post('/api/laboratorys').set('Authorization', auth(staff)).send({ name: 'Bypass' }).expect(403);
+      await request(app).patch(path + '/' + created.id + '/review').set('Authorization', auth(staff)).send({ decision: 'APPROVE' }).expect(403);
+    } finally {
+      const rows = await requests.find({ where: [{ pharmacy: { id: own.id } }, { pharmacy: { id: foreign.id } }] });
+      for (const row of rows) {
+        await AppDataSource.getRepository(Notification).delete({ catalogRequestId: row.id });
+        await AppDataSource.getRepository(AuditLog).delete({ entityId: row.id });
+        await requests.delete(row.id);
+      }
+      await labs.delete(lab.id);
+      await users.delete([staff.id, outsider.id]);
+      await pharmacies.delete([own.id, foreign.id]);
     }
   });
 

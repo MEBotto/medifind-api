@@ -1,6 +1,8 @@
+import { presentCatalogRequest } from './catalog-request-presentation';
+import { CatalogRequestPageSchema, CatalogReferenceSearchSchema } from '../dtos/catalog-request.dto';
 import { CatalogRequestsService } from './CatalogRequestsService';
 import AppDataSource from '@/data-source';
-import { CatalogRequestStatus, CatalogRequestType } from '../models/CatalogRequest';
+import { CatalogRequest, CatalogRequestStatus, CatalogRequestType } from '../models/CatalogRequest';
 
 jest.mock('@/data-source', () => ({ __esModule: true, default: { transaction: jest.fn(), getRepository: jest.fn() } }));
 
@@ -99,5 +101,20 @@ describe('CatalogRequestsService review authorization and consistency', () => {
     expect(manager.query).toHaveBeenCalledWith('SELECT pg_notify($1, $2)', [
       'medifind_notifications', JSON.stringify({ id: 'notification-1', userId: 'pharmacist' }),
     ]);
+  });
+});
+
+describe('Catalog request public responses', () => {
+  it('does not include requester credentials', () => {
+    const request = { ...makeRequest(), requestedBy: { id: 'u', password: 'secret' }, pharmacy: { id: 'p', name: 'Pharmacy', internal: 'private' } };
+    const presented = presentCatalogRequest(request as unknown as CatalogRequest);
+    expect(presented).not.toHaveProperty('requestedBy');
+    expect(presented.pharmacy).toEqual({ id: 'p', name: 'Pharmacy' });
+  });
+  it('validates bounded history and reference filters', () => {
+    expect(CatalogRequestPageSchema.parse({})).toMatchObject({ page: 1, limit: 6, sort: 'newest' });
+    expect(CatalogRequestPageSchema.safeParse({ limit: '51' }).success).toBe(false);
+    expect(CatalogReferenceSearchSchema.safeParse({ type: 'CATEGORY', search: 'a' }).success).toBe(false);
+    expect(CatalogReferenceSearchSchema.parse({ type: 'LABORATORY', search: 'ba' })).toMatchObject({ page: 1, limit: 20 });
   });
 });

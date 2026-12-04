@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { CatalogRequestType } from '../models/CatalogRequest';
+import { CatalogRequestStatus, CatalogRequestType } from '../models/CatalogRequest';
 
 const product = z.object({
   name: z.string().trim().min(2).max(255),
   description: z.string().trim().max(2000).optional(),
   barcode: z.string().trim().min(4).max(100).optional(),
   presentation: z.string().trim().max(100).optional(),
-  dose: z.number().int().nonnegative().optional(),
+  dose: z.number().int().min(0).max(2147483647).optional(),
   unit: z.string().trim().max(20).optional(),
   laboratoryId: z.string().uuid().optional(),
   categoryId: z.string().uuid().optional(),
@@ -28,3 +28,23 @@ export const ReviewCatalogRequestSchema = z.discriminatedUnion('decision', [
 
 export type CreateCatalogRequestDTO = z.infer<typeof CreateCatalogRequestSchema>;
 export type ReviewCatalogRequestDTO = z.infer<typeof ReviewCatalogRequestSchema>;
+
+const positive = (max: number) => z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().min(1).max(max));
+
+export const CatalogRequestPageSchema = z.object({
+  page: positive(1000000).optional().transform(v => v ?? 1),
+  limit: positive(50).optional().transform(v => v ?? 6),
+  status: z.nativeEnum(CatalogRequestStatus).optional(),
+  type: z.nativeEnum(CatalogRequestType).optional(),
+  search: z.string().trim().max(120).optional(),
+  sort: z.enum(['newest', 'oldest']).default('newest'),
+}).strict();
+export type CatalogRequestPageQuery = z.infer<typeof CatalogRequestPageSchema>;
+
+export const CatalogReferenceSearchSchema = z.object({
+  type: z.enum(['LABORATORY', 'CATEGORY']),
+  search: z.string().trim().min(2).max(120).regex(/[\p{L}\p{N}]{2}/u),
+  page: positive(100).optional().transform(v => v ?? 1),
+  limit: positive(20).optional().transform(v => v ?? 20),
+}).strict();
+export type CatalogReferenceSearchQuery = z.infer<typeof CatalogReferenceSearchSchema>;
