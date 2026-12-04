@@ -148,7 +148,7 @@ suite('Reservations (isolated PostgreSQL)', () => {
     const extra = await products.save(Array.from({ length: 23 }, (_, i) => ({
       name: searchPrefix + ' ' + String(i).padStart(2, '0'), presentation: 'Inventory selector package',
     })));
-    const rows = await inventory.save([
+    const rows: PharmacyProduct[] = await inventory.save([
       { pharmacy: own, product: catalog[0], quantity: 2, active: true, price: '10.00' },
       { pharmacy: own, product: catalog[1], quantity: 0, active: false, price: null },
       { pharmacy: own, product: catalog[2], quantity: 8, active: true, price: '20.00' },
