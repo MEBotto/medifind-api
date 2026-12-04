@@ -24,6 +24,7 @@ import { InsurancePlan } from './customers/models/InsurancePlan';
 import { MedicalInsurance } from './customers/models/MedicalInsurance';
 import { Product } from './products/models/Product';
 import { CatalogProduct } from './products/models/CatalogProduct';
+import { StockMovement } from './products/models/StockMovement';
 import { PharmacyProduct } from './products/models/PharmacyProduct';
 import { CatalogRequest } from './products/models/CatalogRequest';
 import { Category } from './products/models/Category';
@@ -61,6 +62,7 @@ const AppDataSource = new DataSource({
     Product,
     CatalogProduct,
     PharmacyProduct,
+    StockMovement,
     CatalogRequest,
     Category,
     Laboratory,

@@ -1,4 +1,4 @@
-import { AddInventorySchema, UpdateInventorySchema, InventoryPageSchema, InventoryCatalogSearchSchema } from '../dtos/pharmacy-inventory.dto';
+import { AddInventorySchema, UpdateInventorySchema, InventoryPageSchema, InventoryCatalogSearchSchema, StockChangeSchema, StockMovementPageSchema } from '../dtos/pharmacy-inventory.dto';
 import { resolveProductPharmacy } from './ProductsService';
 
 import { InventorySearchLimiter, inventorySearchPattern } from './inventory-search';
@@ -63,5 +63,16 @@ describe('Pharmacy inventory validation and isolation', () => {
   it('disallows product reassignment or pharmacy changes through update', () => {
     expect(UpdateInventorySchema.safeParse({ productId: '11111111-1111-4111-8111-111111111111' }).success).toBe(false);
     expect(UpdateInventorySchema.safeParse({ pharmacyId: '11111111-1111-4111-8111-111111111111' }).success).toBe(false);
+  });
+});
+
+describe('Stock operation input',()=>{
+  it('rejects incompatible reasons, negative quantities and bad dates',()=>{
+    expect(StockChangeSchema.safeParse({operation:'add',quantity:2,expectedQuantity:3,reason:'EXPIRED'}).success).toBe(false);
+    expect(StockChangeSchema.safeParse({operation:'remove',quantity:0,expectedQuantity:3,reason:'DAMAGED'}).success).toBe(false);
+    expect(StockChangeSchema.safeParse({operation:'adjust',quantity:0,expectedQuantity:3,reason:'ADJUSTMENT'}).success).toBe(true);
+    expect(StockChangeSchema.safeParse({operation:'add',quantity:1,expectedQuantity:3,reason:'OTHER'}).success).toBe(false);
+    expect(StockMovementPageSchema.safeParse({dateFrom:'2026-02-30'}).success).toBe(false);
+    expect(StockMovementPageSchema.safeParse({dateFrom:'2026-12-02',dateTo:'2026-12-01'}).success).toBe(false);
   });
 });

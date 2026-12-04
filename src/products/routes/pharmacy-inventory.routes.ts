@@ -2,14 +2,16 @@ import { Router, Response, NextFunction } from 'express';
 import { authenticateJWT, requireRole, AuthRequest } from '@/middleware/auth.middleware';
 import { validate } from '@/middleware/validation.middleware';
 import { AppError } from '@/middleware/error.middleware';
-import { AddInventorySchema, UpdateInventorySchema, InventoryPageSchema, InventoryCatalogSearchSchema } from '../dtos/pharmacy-inventory.dto';
+import { AddInventorySchema, UpdateInventorySchema, InventoryPageSchema, InventoryCatalogSearchSchema, StockChangeSchema, StockMovementPageSchema } from '../dtos/pharmacy-inventory.dto';
 import { PharmacyInventoryService } from '../services/PharmacyInventoryService';
 
+import { StockMovementService } from '../services/StockMovementService';
 import { InventorySearchLimiter } from '../services/inventory-search';
 
 const router = Router();
 const searchLimiter = new InventorySearchLimiter();
 const service = new PharmacyInventoryService();
+const stockService = new StockMovementService();
 const actor = (req: AuthRequest) => {
   if (!req.user) throw new AppError(401, 'Authentication required');
   return req.user;
@@ -47,6 +49,21 @@ router.get('/page', authenticateJWT, requireRole('ADMIN', 'PHARMACIST'),
       res.setHeader('Cache-Control', 'no-store');
       res.json(await service.findPage(actor(req), parsed.data));
     } catch (error) { next(error); }
+  });
+
+router.get('/movements', authenticateJWT, requireRole('ADMIN','PHARMACIST'),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = StockMovementPageSchema.safeParse(req.query);
+      if (!parsed.success) throw new AppError(400,'Invalid movement filters');
+      res.setHeader('Cache-Control','no-store');
+      res.json(await stockService.findPage(actor(req),parsed.data));
+    } catch(error) { next(error); }
+  });
+
+router.post('/:id/stock', authenticateJWT, requireRole('ADMIN','PHARMACIST'), validate(StockChangeSchema),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try { res.json(await stockService.change(req.params.id,req.body,actor(req))); } catch(error) { next(error); }
   });
 
 router.get('/', authenticateJWT, requireRole('ADMIN', 'PHARMACIST'),
