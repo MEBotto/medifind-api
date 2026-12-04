@@ -9,3 +9,10 @@ export async function publishNotifications(manager: EntityManager, notifications
     ]);
   }
 }
+
+/** A single private invalidation event per read operation, delivered after commit. */
+export async function publishNotificationRead(manager: EntityManager, userId: string): Promise<void> {
+  await manager.query('SELECT pg_notify($1, $2)', [
+    'medifind_notifications', JSON.stringify({ kind: 'read', userId }),
+  ]);
+}

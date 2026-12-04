@@ -40,6 +40,12 @@ async function deliverNotification(id: string, userId: string): Promise<void> {
   const notification = await AppDataSource.getRepository(Notification).findOneBy({ id, userId });
   if (!notification) return;
   const payload = `id: ${notification.id}\nevent: notification:new\ndata: ${JSON.stringify(notification)}\n\n`;
+  await deliverToUser(userId, payload);
+}
+
+async function deliverToUser(userId: string, payload: string): Promise<void> {
+  const clients = subscribers.get(userId);
+  if (!clients?.size) return;
   await Promise.all([...clients].map(async client => {
     const valid = await client.reauthorize().catch(() => false);
     if (client.response.destroyed || client.response.writableEnded) return;
@@ -65,8 +71,14 @@ async function connectListener(): Promise<void> {
     client.on('notification', message => {
       if (!message.payload) return;
       try {
-        const event = JSON.parse(message.payload) as { id?: unknown; userId?: unknown };
-        if (typeof event.id !== 'string' || typeof event.userId !== 'string') return;
+        const event = JSON.parse(message.payload) as { id?: unknown; userId?: unknown; kind?: unknown };
+        if (typeof event.userId !== 'string') return;
+        if (event.kind === 'read') {
+          const payload = 'event: notification:read\ndata: ' + JSON.stringify({ userId: event.userId }) + '\n\n';
+          void deliverToUser(event.userId, payload).catch(error => logger.error('Notification read delivery failed', error));
+          return;
+        }
+        if (typeof event.id !== 'string') return;
         void deliverNotification(event.id, event.userId).catch(error => logger.error('Notification delivery failed', error));
       } catch (error) { logger.error('Invalid notification event', error); }
     });
