@@ -35,9 +35,11 @@ const gracefulShutdown = async () => {
   logger.info('Recibida señal de cierre. Cerrando servidor...');
 
   if (server) {
+    // End long-lived SSE responses before waiting for HTTP connections to drain.
+    const stopping = stopNotificationStream();
     server.close(() => {
       logger.info('Servidor HTTP cerrado');
-      Promise.all([stopNotificationStream(), stopMediaCleanup?.()])
+      Promise.all([stopping, stopMediaCleanup?.()])
         .then(() => AppDataSource.destroy())
         .then(() => {
           logger.info('Conexión a la base de datos cerrada');

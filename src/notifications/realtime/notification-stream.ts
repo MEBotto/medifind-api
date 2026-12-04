@@ -4,16 +4,23 @@ import AppDataSource from '@/data-source';
 import { Notification } from '../models/Notification';
 import { logger } from '@/utils/logger';
 
-type StreamClient = { userId: string; response: Response; heartbeat: NodeJS.Timeout; expiry: NodeJS.Timeout };
+type StreamClient = { userId: string; response: Response; heartbeat: NodeJS.Timeout; expiry: NodeJS.Timeout; reauthorize: () => Promise<boolean> };
 const subscribers = new Map<string, Set<StreamClient>>();
 let listener: Client | undefined;
 let reconnectTimer: NodeJS.Timeout | undefined;
 let shuttingDown = false;
 
-export function subscribeNotifications(userId: string, response: Response): () => void {
+export function subscribeNotifications(userId: string, response: Response, reauthorize: () => Promise<boolean>): () => void {
+  if (!listener) { response.end(); return () => undefined; }
   response.write(': connected\n\n');
   const client: StreamClient = {
-    userId, response, heartbeat: setInterval(() => response.write(': heartbeat\n\n'), 25000),
+    userId, response, reauthorize, heartbeat: setInterval(() => {
+      void reauthorize().then(valid => {
+        if (response.destroyed || response.writableEnded) return;
+        if (!valid) response.end();
+        else response.write(': heartbeat\n\n');
+      }).catch(() => response.end());
+    }, 25000),
     expiry: setTimeout(() => response.end(), 10 * 60 * 1000),
   };
   const set = subscribers.get(userId) ?? new Set<StreamClient>();
@@ -33,7 +40,12 @@ async function deliverNotification(id: string, userId: string): Promise<void> {
   const notification = await AppDataSource.getRepository(Notification).findOneBy({ id, userId });
   if (!notification) return;
   const payload = `id: ${notification.id}\nevent: notification:new\ndata: ${JSON.stringify(notification)}\n\n`;
-  for (const client of clients) client.response.write(payload);
+  await Promise.all([...clients].map(async client => {
+    const valid = await client.reauthorize().catch(() => false);
+    if (client.response.destroyed || client.response.writableEnded) return;
+    if (!valid) { client.response.end(); return; }
+    client.response.write(payload);
+  }));
 }
 
 async function connectListener(): Promise<void> {
@@ -58,14 +70,18 @@ async function connectListener(): Promise<void> {
         void deliverNotification(event.id, event.userId).catch(error => logger.error('Notification delivery failed', error));
       } catch (error) { logger.error('Invalid notification event', error); }
     });
+    const disconnectSubscribers = () => {
+      for (const clients of subscribers.values()) for (const subscriber of clients) subscriber.response.end();
+    };
     client.on('error', error => {
       logger.error('Notification listener error', error);
+      disconnectSubscribers();
       void client.end().catch(() => undefined);
       if (listener === client) listener = undefined;
       scheduleReconnect();
     });
     client.on('end', () => {
-      if (listener === client) listener = undefined;
+      if (listener === client) { listener = undefined; disconnectSubscribers(); }
       scheduleReconnect();
     });
     logger.info('Notification PostgreSQL listener connected');

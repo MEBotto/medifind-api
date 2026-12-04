@@ -18,14 +18,22 @@ router.get('/stream', (req: AuthRequest, res: Response, next: NextFunction) => {
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
-    const unsubscribe = subscribeNotifications(req.user.id, res);
-    req.on('close', unsubscribe);
+    const initial = { ...req.user };
+    const reauthorize = () => new Promise<boolean>(resolve => {
+      void authenticateJWT(req, res, error => {
+        resolve(!error && req.user?.id === initial.id && req.user.role === initial.role &&
+          req.user.pharmacyId === initial.pharmacyId);
+      }).catch(() => resolve(false));
+    });
+    const unsubscribe = subscribeNotifications(initial.id, res, reauthorize);
+    res.once('close', unsubscribe);
   } catch (error) { next(error); }
 });
 
 router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     if (!req.user) throw new AppError(401, 'Authentication required');
+    res.setHeader('Cache-Control', 'no-store');
     const unread = req.query.unread === 'true';
     if (req.query.unread !== undefined && req.query.unread !== 'true' && req.query.unread !== 'false')
       throw new AppError(400, 'Invalid unread filter');

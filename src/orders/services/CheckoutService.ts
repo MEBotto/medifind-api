@@ -1,3 +1,4 @@
+import { notifyOrderChange } from './OrderNotificationService';
 import { CartItem } from '@/cart/models/CartItem';
 import { User } from '@/users/models/User';
 import { createHash } from 'node:crypto';
@@ -107,6 +108,7 @@ export default class CheckoutService {
               { id: line.listing.id }, 'quantity', line.quantity,
             );
           }
+          await notifyOrderChange(manager, order, group.pharmacyId, OrderState.PENDING);
           result.push({ id: order.id, number: order.number, date: order.date.toISOString(),
             estimatedTotal: checkoutTotal, estimatedKnownSubtotal: knownSubtotal, hasUnknownPrice, totalPrice: checkoutTotal, state: order.state, voidedAt: null, voidReason: null });
         }

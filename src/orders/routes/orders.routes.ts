@@ -38,6 +38,7 @@ router.get('/me/:id', async (req: AuthRequest, res, next) => {
     if (!req.user) { sendError(res, 'Authentication required', 401); return; }
     const parsed = z.string().uuid().safeParse(req.params.id);
     if (!parsed.success) { sendError(res, 'Invalid order ID', 400); return; }
+    res.setHeader('Cache-Control', 'no-store');
     const order = await repository.findById(req.user.id, parsed.data);
     if (!order) { sendError(res, 'Order not found', 404); return; }
     sendSuccess(res, order);

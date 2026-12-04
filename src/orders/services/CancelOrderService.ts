@@ -1,3 +1,4 @@
+import { notifyOrderChange } from './OrderNotificationService';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
@@ -70,6 +71,7 @@ export default class CancelOrderService {
       await manager.getRepository(AuditLog).save({ userId, pharmacyId: order.pharmacy.id,
         action: pharmacyId ? 'PHARMACY_ORDER_CANCELLED' : 'CUSTOMER_ORDER_CANCELLED', entityType: 'Order', entityId: order.id,
         oldValues: { state: previousState }, newValues: { state: OrderState.CANCELLED } });
+      await notifyOrderChange(manager, order, order.pharmacy.id, OrderState.CANCELLED);
       return { id: order.id, state: order.state, voidedAt: order.voidedAt, voidReason: order.voidReason };
     });
   }

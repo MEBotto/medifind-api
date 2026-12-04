@@ -1,3 +1,4 @@
+import { notifyOrderChange } from './OrderNotificationService';
 import { productImages } from '@/media/services/MediaPresentation';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
@@ -109,6 +110,7 @@ export default class PharmacyOrdersService {
       if (order.state !== state) {
         await repository.update({ id }, { state });
         if (actorId) await manager.getRepository(AuditLog).save({ userId: actorId, pharmacyId, action: 'PHARMACY_ORDER_TRANSITION', entityType: 'Order', entityId: id, oldValues: { state: order.state }, newValues: { state } });
+        await notifyOrderChange(manager, order, pharmacyId, state);
       }
       return { id, state };
     });
