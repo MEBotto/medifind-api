@@ -1,3 +1,4 @@
+import { recordStockMovement, notifyStockThreshold } from '@/products/services/StockMovementService';
 import { notifyOrderChange } from './OrderNotificationService';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
@@ -52,14 +53,21 @@ export default class CancelOrderService {
       const inventory = manager.getRepository(PharmacyProduct);
       const ids = [...quantities.keys()].sort();
       const listings = await inventory.createQueryBuilder('listing')
+        .innerJoinAndSelect('listing.product','product').innerJoinAndSelect('listing.pharmacy','pharmacy')
         .where('listing.id IN (:...ids)', { ids })
         .andWhere('listing.pharmacyId = :inventoryPharmacyId', { inventoryPharmacyId: order.pharmacy.id })
         .orderBy('listing.id', 'ASC')
-        .setLock('pessimistic_write')
+        .setLock('pessimistic_write',undefined,['listing'])
         .getMany();
       if (listings.length !== ids.length) throw new AppError(409, 'Inventory records unavailable');
-      for (const id of ids) {
-        await inventory.increment({ id }, 'quantity', quantities.get(id)!);
+      for (const listing of listings) {
+        const before = {...listing};
+        const amount = quantities.get(listing.id)!;
+        if (listing.quantity + amount > 2147483647) throw new AppError(409,'Stock limit exceeded');
+        await inventory.increment({id:listing.id},'quantity',amount);
+        listing.quantity += amount;
+        await recordStockMovement(manager,listing,before.quantity,{kind:'CANCELLATION',actorKind:pharmacyId?'STAFF':'CUSTOMER',actorId:userId,orderId:order.id});
+        await notifyStockThreshold(manager,listing,before);
       }
       const previousState = order.state;
       order.state = OrderState.CANCELLED;

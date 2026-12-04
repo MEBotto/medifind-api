@@ -1,3 +1,4 @@
+import { recordStockMovement, notifyStockThreshold } from '@/products/services/StockMovementService';
 import { notifyOrderChange } from './OrderNotificationService';
 import { CartItem } from '@/cart/models/CartItem';
 import { User } from '@/users/models/User';
@@ -104,9 +105,11 @@ export default class CheckoutService {
               order, listing: { id: line.listing.id }, amount: line.quantity,
               unitPrice: line.price, productName: line.listing.product.name,
             }));
-            await manager.getRepository(PharmacyProduct).decrement(
-              { id: line.listing.id }, 'quantity', line.quantity,
-            );
+            const before = {...line.listing};
+            await manager.getRepository(PharmacyProduct).decrement({id:line.listing.id},'quantity',line.quantity);
+            line.listing.quantity -= line.quantity;
+            await recordStockMovement(manager,line.listing,before.quantity,{kind:'RESERVATION',actorKind:'CUSTOMER',actorId:userId,orderId:order.id});
+            await notifyStockThreshold(manager,line.listing,before);
           }
           await notifyOrderChange(manager, order, group.pharmacyId, OrderState.PENDING);
           result.push({ id: order.id, number: order.number, date: order.date.toISOString(),

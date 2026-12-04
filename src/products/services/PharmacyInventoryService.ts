@@ -1,3 +1,4 @@
+import { recordStockMovement, notifyStockThreshold } from './StockMovementService';
 import { QueryFailedError } from 'typeorm';
 import { inventorySearchPattern, normalizeCatalogSearchField } from './inventory-search';
 import { productImages, presentProduct } from '@/media/services/MediaPresentation';
@@ -24,10 +25,9 @@ export class PharmacyInventoryService {
       const counts = await owned.clone().select('COUNT(*)', 'total')
         .addSelect('COUNT(*) FILTER (WHERE listing.active)', 'active')
         .addSelect('COUNT(*) FILTER (WHERE NOT listing.active)', 'inactive')
-        .addSelect('COUNT(*) FILTER (WHERE listing.quantity > 0 AND listing.quantity <= :low)', 'low')
+        .addSelect('COUNT(*) FILTER (WHERE listing.quantity > 0 AND listing.quantity <= listing.lowStockThreshold)', 'low')
         .addSelect('COUNT(*) FILTER (WHERE listing.quantity = 0)', 'out')
         .addSelect('COUNT(*) FILTER (WHERE listing.price IS NULL)', 'unpriced')
-        .setParameter('low', LOW_STOCK_THRESHOLD)
         .getRawOne<{ total: string; active: string; inactive: string; low: string; out: string; unpriced: string }>();
       const summary = {
         total: Number(counts?.total ?? 0), active: Number(counts?.active ?? 0), inactive: Number(counts?.inactive ?? 0),
@@ -42,7 +42,7 @@ export class PharmacyInventoryService {
       switch (filters.status) {
         case 'active': matching.andWhere('listing.active = true'); break;
         case 'inactive': matching.andWhere('listing.active = false'); break;
-        case 'low': matching.andWhere('listing.quantity > 0 AND listing.quantity <= :low', { low: LOW_STOCK_THRESHOLD }); break;
+        case 'low': matching.andWhere('listing.quantity > 0 AND listing.quantity <= listing.lowStockThreshold'); break;
         case 'out': matching.andWhere('listing.quantity = 0'); break;
         case 'unpriced': matching.andWhere('listing.price IS NULL'); break;
       }
@@ -126,7 +126,7 @@ export class PharmacyInventoryService {
       let listing: PharmacyProduct;
       try {
         listing = await repo.save(repo.create({
-          pharmacy, product, price: data.price ?? null, quantity: data.quantity ?? 0, active: data.active ?? false,
+          pharmacy, product, price: data.price ?? null, quantity: data.quantity ?? 0, active: data.active ?? false, lowStockThreshold: data.lowStockThreshold ?? 5,
         }));
       } catch (error) {
         if (error instanceof QueryFailedError && error.driverError?.code === '23505' &&
@@ -135,6 +135,8 @@ export class PharmacyInventoryService {
         }
         throw error;
       }
+      await recordStockMovement(manager,listing,0,{kind:'INITIAL',actorKind:'STAFF',actorId:actor.id});
+      await notifyStockThreshold(manager,listing,{quantity:0,active:false,lowStockThreshold:listing.lowStockThreshold});
       await manager.getRepository(AuditLog).save({
         action: 'PHARMACY_INVENTORY_ADDED', entityType: 'PharmacyProduct', entityId: listing.id,
         userId: actor.id, pharmacyId, newValues: { productId: product.id, price: listing.price, quantity: listing.quantity, active: listing.active },
@@ -156,15 +158,18 @@ export class PharmacyInventoryService {
       if (data.expectedQuantity !== undefined && data.expectedQuantity !== listing.quantity) {
         throw new AppError(409, 'Stock changed since the listing was opened', undefined, 'INVENTORY_STOCK_CHANGED');
       }
-      const before = { price: listing.price, quantity: listing.quantity, active: listing.active };
+      const before = { price: listing.price, quantity: listing.quantity, active: listing.active, lowStockThreshold: listing.lowStockThreshold };
       if (data.price !== undefined) listing.price = data.price;
       if (data.quantity !== undefined) listing.quantity = data.quantity;
       if (data.active !== undefined) listing.active = data.active;
+      if (data.lowStockThreshold !== undefined) listing.lowStockThreshold = data.lowStockThreshold;
       const saved = await repo.save(listing);
+      await recordStockMovement(manager,saved,before.quantity,{kind:'ADJUSTMENT',actorKind:'STAFF',actorId:actor.id});
+      await notifyStockThreshold(manager,saved,before);
       await manager.getRepository(AuditLog).save({
         action: 'PHARMACY_INVENTORY_UPDATED', entityType: 'PharmacyProduct', entityId: id,
         userId: actor.id, pharmacyId: listing.pharmacy.id,
-        oldValues: before, newValues: { price: saved.price, quantity: saved.quantity, active: saved.active },
+        oldValues: before, newValues: { price: saved.price, quantity: saved.quantity, active: saved.active, lowStockThreshold: saved.lowStockThreshold },
       });
       return saved;
     });

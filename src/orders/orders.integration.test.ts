@@ -14,6 +14,7 @@ import { Pharmacy } from '@/pharmacies/models/Pharmacy';
 import { CatalogRequest } from '@/products/models/CatalogRequest';
 import { Laboratory } from '@/products/models/Laboratory';
 import { CatalogProduct } from '@/products/models/CatalogProduct';
+import { StockMovement } from '@/products/models/StockMovement';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { Customer } from '@/customers/models/Customer';
 import { Order, OrderState } from './models/Order';
@@ -94,7 +95,10 @@ suite('Reservations (isolated PostgreSQL)', () => {
         }
         await AppDataSource.getRepository(User).delete(ids);
       }
-      if (listing) await AppDataSource.getRepository(PharmacyProduct).delete(listing.id);
+      if (listing) {
+        await AppDataSource.getRepository(StockMovement).delete({listingId:listing.id});
+        await AppDataSource.getRepository(PharmacyProduct).delete(listing.id);
+      }
       if (product) await AppDataSource.getRepository(CatalogProduct).delete(product.id);
       if (pharmacy) await AppDataSource.getRepository(Pharmacy).delete(pharmacy.id);
       if (createdRole) await AppDataSource.getRepository(Role).delete(role.id);
@@ -198,8 +202,25 @@ suite('Reservations (isolated PostgreSQL)', () => {
       await request(app).patch(path + '/' + rows[0].id).set('Authorization', auth).send({ price: '15.00' }).expect(200);
       expect(await inventory.findOneByOrFail({ id: rows[0].id })).toMatchObject({ quantity: 5, price: '15.00' });
       await request(app).patch(path + '/' + rows[3].id).set('Authorization', auth).send({ active: false }).expect(403);
+      const move = (body: object) => request(app).post(path + '/' + rows[0].id + '/stock').set('Authorization', auth).send(body);
+      await move({operation:'remove',quantity:3,expectedQuantity:5,reason:'EXPIRED'}).expect(200);
+      await move({operation:'remove',quantity:3,expectedQuantity:5,reason:'EXPIRED'}).expect(409);
+      await move({operation:'remove',quantity:3,expectedQuantity:2,reason:'EXPIRED'}).expect(409);
+      await move({operation:'remove',quantity:2,expectedQuantity:2,reason:'DAMAGED'}).expect(200);
+      const history = (await request(app).get(path + '/movements?listingId=' + rows[0].id).set('Authorization',auth).expect(200)).body;
+      expect(history).toMatchObject({total:3,summary:{entries:3,exits:5,count:3}});
+      expect(history.movements.map((row:StockMovement)=>row.kind)).toEqual(['DAMAGED','EXPIRED','ADJUSTMENT']);
+      expect(history.movements[0]).not.toHaveProperty('actorId');
+      const empty = (await request(app).get(path + '/movements?listingId=' + rows[3].id).set('Authorization',auth).expect(200)).body;
+      expect(empty.total).toBe(0);
+      await request(app).get(path + '/movements?pharmacyId=' + foreign.id).set('Authorization',auth).expect(403);
+      const alerts = await AppDataSource.getRepository(Notification).findBy({userId:staff.id,type:'INVENTORY_OUT_OF_STOCK'});
+      expect(alerts).toHaveLength(1);
+      await request(app).patch(path + '/' + rows[0].id).set('Authorization',auth).send({lowStockThreshold:1}).expect(200);
+      expect((await inventory.findOneByOrFail({id:rows[0].id})).lowStockThreshold).toBe(1);
     } finally {
       await AppDataSource.getRepository(AuditLog).delete({ userId: staff.id });
+      await AppDataSource.getRepository(StockMovement).delete({pharmacyId:own.id});
       await inventory.delete(rows.map(row => row.id));
       await products.delete([...catalog, ...extra].map(product => product.id));
       await users.delete(staff.id);
