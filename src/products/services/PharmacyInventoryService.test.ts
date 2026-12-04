@@ -1,5 +1,28 @@
-import { AddInventorySchema, UpdateInventorySchema, InventoryPageSchema } from '../dtos/pharmacy-inventory.dto';
+import { AddInventorySchema, UpdateInventorySchema, InventoryPageSchema, InventoryCatalogSearchSchema } from '../dtos/pharmacy-inventory.dto';
 import { resolveProductPharmacy } from './ProductsService';
+
+import { InventorySearchLimiter, inventorySearchPattern } from './inventory-search';
+
+describe('Available catalog search', () => {
+  it('requires a bounded search and a maximum of twenty results', () => {
+    expect(InventoryCatalogSearchSchema.parse({ search: ' ácido ' })).toEqual({ search: 'ácido', page: 1, limit: 20 });
+    for (const input of [{}, { search: 'a' }, { search: '%%' }, { search: ['aa'] }, { search: 'ab', limit: '21' }, { search: 'ab', page: '101' }]) {
+      expect(InventoryCatalogSearchSchema.safeParse(input).success).toBe(false);
+    }
+    expect(inventorySearchPattern('ÁC')).toBe('ac%');
+    expect(inventorySearchPattern('Áci%_')).toBe('%aci\\%\\_%');
+  });
+
+  it('limits each account independently and renews expired windows', () => {
+    const limiter = new InventorySearchLimiter(2, 1000, 2);
+    expect(limiter.consume('a', 0)).toBe(0);
+    expect(limiter.consume('a', 10)).toBe(0);
+    expect(limiter.consume('a', 20)).toBe(1);
+    expect(limiter.consume('b', 20)).toBe(0);
+    expect(limiter.consume('c', 20)).toBe(1);
+    expect(limiter.consume('c', 1100)).toBe(0);
+  });
+});
 
 describe('Pharmacy inventory validation and isolation', () => {
   const pharmacist = { id: 'user', role: 'PHARMACIST', pharmacyId: 'my-pharmacy' };

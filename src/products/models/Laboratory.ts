@@ -1,7 +1,8 @@
-import { Entity, PrimaryGeneratedColumn, Column, OneToMany } from 'typeorm';
+import { Index, Entity, PrimaryGeneratedColumn, Column, OneToMany } from 'typeorm';
 import { Product } from './Product';
 
 @Entity('laboratories')
+@Index('IDX_inventory_search_lab_name', { synchronize: false })
 export class Laboratory {
   @PrimaryGeneratedColumn('uuid')
   id: string;

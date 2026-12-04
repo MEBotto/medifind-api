@@ -25,3 +25,11 @@ export const InventoryPageSchema = z.object({
   sort: z.enum(['recent', 'name', 'stock_asc', 'stock_desc']).default('recent'),
 }).strict();
 export type InventoryPageQuery = z.infer<typeof InventoryPageSchema>;
+
+export const InventoryCatalogSearchSchema = z.object({
+  pharmacyId: z.string().uuid().optional(),
+  search: z.string().trim().min(2).max(120).regex(/[\p{L}\p{N}]{2}/u, 'Enter at least two consecutive letters or digits'),
+  page: positiveInteger(100).optional().transform(value => value ?? 1),
+  limit: positiveInteger(20).optional().transform(value => value ?? 20),
+}).strict();
+export type InventoryCatalogSearchQuery = z.infer<typeof InventoryCatalogSearchSchema>;

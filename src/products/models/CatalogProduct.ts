@@ -1,5 +1,6 @@
 import {
   Entity,
+  Index,
   PrimaryGeneratedColumn,
   Column,
   ManyToOne,
@@ -12,6 +13,9 @@ import { Category } from './Category';
 import { PharmacyProduct } from './PharmacyProduct';
 
 @Entity('catalog_products')
+@Index('IDX_inventory_search_product_name', { synchronize: false })
+@Index('IDX_inventory_search_product_barcode', { synchronize: false })
+@Index('IDX_inventory_search_product_presentation', { synchronize: false })
 @Unique('UQ_catalog_products_barcode', ['barcode'])
 export class CatalogProduct {
   @PrimaryGeneratedColumn('uuid')
