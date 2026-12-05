@@ -164,6 +164,6 @@ describe('Image proposal schema', () => {
     expect(CreateCatalogRequestSchema.safeParse({ ...base, imageIds: [] }).success).toBe(false);
     expect(CreateCatalogRequestSchema.safeParse({ ...base, imageIds: [id] }).success).toBe(true);
     expect(CreateCatalogRequestSchema.safeParse({ ...base, imageIds: [id,id] }).success).toBe(false);
-    expect(CreateCatalogRequestSchema.safeParse({ type: 'CATEGORY', payload: { name: 'Category' }, imageIds: [id] }).success).toBe(true); // legacy named schemas strip unknown metadata
+    expect(CreateCatalogRequestSchema.safeParse({ type: 'CATEGORY', payload: { name: 'Category' }, imageIds: [id] }).success).toBe(false);
   });
 });

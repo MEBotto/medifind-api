@@ -28,7 +28,8 @@ export async function approveExistingProductImages(manager: EntityManager, reque
   const proposed = await repo.find({ where: { requestId }, order: { position: 'ASC' } });
   if (!proposed.length) throw new AppError(409, 'Request has no images');
   const existing = await repo.findBy({ productId });
-  const slots = Array.from({ length: OFFICIAL_IMAGE_LIMIT }, (_, index) => index).filter(position => !existing.some(row => row.position === position));
+  const firstPosition = existing.reduce((maximum, row) => Math.max(maximum, row.position + 1), 0);
+  const slots = Array.from({ length: Math.max(0, OFFICIAL_IMAGE_LIMIT - firstPosition) }, (_, index) => firstPosition + index);
   if (proposed.length > slots.length) throw new AppError(409, 'Official gallery is full', undefined, 'CATALOG_GALLERY_FULL');
   // Existing images retain their positions, including the primary one.
   for (let index = 0; index < proposed.length; index++) {

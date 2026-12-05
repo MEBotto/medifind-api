@@ -19,8 +19,8 @@ export const proposalImageIds = z.array(z.string().uuid()).max(5).refine(ids => 
 export const CreateCatalogRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal(CatalogRequestType.PRODUCT), payload: product, imageIds: proposalImageIds.optional() }).strict(),
   z.object({ type: z.literal(CatalogRequestType.PRODUCT_IMAGES), payload: z.object({ productId: z.string().uuid(), name: z.string().trim().min(2).max(255) }).strict(), imageIds: proposalImageIds.refine(ids => ids.length > 0, 'At least one image is required') }).strict(),
-  z.object({ type: z.literal(CatalogRequestType.LABORATORY), payload: named }),
-  z.object({ type: z.literal(CatalogRequestType.CATEGORY), payload: named }),
+  z.object({ type: z.literal(CatalogRequestType.LABORATORY), payload: named }).strict(),
+  z.object({ type: z.literal(CatalogRequestType.CATEGORY), payload: named }).strict(),
 ]);
 
 export const ReviewCatalogRequestSchema = z.discriminatedUnion('decision', [
