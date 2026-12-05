@@ -1,3 +1,4 @@
+import { PROPOSAL_IMAGE_LIMIT } from './RequestImageService';
 import { AuditLog } from '@/audit/models/AuditLog';
 import AppDataSource from '@/data-source';
 import { EntityManager } from 'typeorm';
@@ -27,7 +28,7 @@ async function checkOwner(manager: EntityManager, owner: Owner, id: string, acto
     return;
   }
   const request = await manager.findOne(CatalogRequest, { where: { id }, ...(lock ? { lock: { mode: 'pessimistic_write' as const } } : {}) });
-  if (!request || request.type !== CatalogRequestType.PRODUCT) throw new AppError(404, 'Product request not found');
+  if (!request || ![CatalogRequestType.PRODUCT, CatalogRequestType.PRODUCT_IMAGES].includes(request.type)) throw new AppError(404, 'Product request not found');
   if (actor.role !== 'ADMIN') {
     const permitted = actor.role === 'PHARMACIST' && actor.pharmacyId &&
       await manager.getRepository(CatalogRequest).existsBy({ id, pharmacy: { id: actor.pharmacyId } });
@@ -64,7 +65,7 @@ export class CatalogMediaService {
       await checkOwner(manager, owner, id, actor, true);
       const repo = manager.getRepository(ProductImage);
       const rows = await repo.findBy(ownerWhere(owner, id));
-      if (rows.length >= maxImages) throw new AppError(409, 'Gallery is full');
+      if (rows.length >= (owner === 'request' ? PROPOSAL_IMAGE_LIMIT : maxImages)) throw new AppError(409, 'Gallery is full');
       // Use the first available slot; explicit ordering is supported separately.
       const position = Array.from({ length: maxImages }, (_, i) => i).find(i => !rows.some(row => row.position === i))!;
       await publish(manager, assetId);

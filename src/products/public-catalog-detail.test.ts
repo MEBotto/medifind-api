@@ -26,7 +26,7 @@ describe('Public catalog detail', () => {
     findOne.mockResolvedValue(product);
     const response = await request(app).get('/catalog/' + id);
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ ...product, imageUrl: null, images: [] });
+    expect(response.body).toEqual({ ...product, image: null, imageUrl: null, images: [] });
   });
   it('returns a pharmacy listing without exposing stock', async () => {
     findOne.mockResolvedValue(listing);
@@ -43,6 +43,7 @@ describe('Public catalog detail', () => {
     const response = await request(app).get('/catalog/listings/' + id);
     expect(response.status).toBe(200);
     expect(response.body.product).toMatchObject({
+      image: '/api/media/public/' + assetId,
       imageUrl: '/api/media/public/' + assetId,
       images: [{ id: assetId, position: 0, imageUrl: '/api/media/public/' + assetId }],
     });

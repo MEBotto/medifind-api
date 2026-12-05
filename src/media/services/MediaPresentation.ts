@@ -21,5 +21,5 @@ export async function productImages(ids: string[], manager: EntityManager = AppD
 }
 export function presentProduct<T extends { id: string }>(product: T, galleries: Awaited<ReturnType<typeof productImages>>) {
   const images = galleries.get(product.id) ?? [];
-  return { ...product, imageUrl: images[0]?.imageUrl ?? null, images };
+  return { ...product, image: images[0]?.imageUrl ?? null, imageUrl: images[0]?.imageUrl ?? null, images };
 }
