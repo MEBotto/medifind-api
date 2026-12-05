@@ -1,6 +1,6 @@
 import { canonicalCatalogUnit, normalizeCatalogPayload } from './catalog-normalization';
 import { presentCatalogRequest } from './catalog-request-presentation';
-import { CatalogRequestPageSchema, CatalogReferenceSearchSchema, ReviewCatalogRequestSchema } from '../dtos/catalog-request.dto';
+import { CatalogRequestPageSchema, CatalogReferenceSearchSchema, ReviewCatalogRequestSchema, CreateCatalogRequestSchema } from '../dtos/catalog-request.dto';
 import { CatalogRequestsService } from './CatalogRequestsService';
 import AppDataSource from '@/data-source';
 import { CatalogRequest, CatalogRequestStatus, CatalogRequestType } from '../models/CatalogRequest';
@@ -154,5 +154,16 @@ describe('Catalog resolution and normalization', () => {
     expect(result.reviewedPayload).toEqual({ name: 'Acme official' });
     expect(result.payload).toEqual({ name: 'Acme' });
     expect(manager.save).not.toHaveBeenCalled();
+  });
+});
+
+describe('Image proposal schema', () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  it('requires images for existing products and bounds staged IDs', () => {
+    const base = { type: 'PRODUCT_IMAGES', payload: { name: 'Product', productId: id } };
+    expect(CreateCatalogRequestSchema.safeParse({ ...base, imageIds: [] }).success).toBe(false);
+    expect(CreateCatalogRequestSchema.safeParse({ ...base, imageIds: [id] }).success).toBe(true);
+    expect(CreateCatalogRequestSchema.safeParse({ ...base, imageIds: [id,id] }).success).toBe(false);
+    expect(CreateCatalogRequestSchema.safeParse({ type: 'CATEGORY', payload: { name: 'Category' }, imageIds: [id] }).success).toBe(true); // legacy named schemas strip unknown metadata
   });
 });

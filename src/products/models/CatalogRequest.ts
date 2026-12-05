@@ -12,6 +12,7 @@ import { Pharmacy } from '../../pharmacies/models/Pharmacy';
 
 export enum CatalogRequestType {
   PRODUCT = 'PRODUCT',
+  PRODUCT_IMAGES = 'PRODUCT_IMAGES',
   LABORATORY = 'LABORATORY',
   CATEGORY = 'CATEGORY',
 }

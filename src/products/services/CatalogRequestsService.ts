@@ -1,4 +1,5 @@
 import { catalogIdentity, catalogIdentitySQL, catalogUnitSQL, canonicalCatalogUnit, normalizeCatalogPayload } from './catalog-normalization';
+import { attachStagedImages, approveExistingProductImages } from '@/media/services/RequestImageService';
 import { In } from 'typeorm';
 import { presentCatalogRequest } from './catalog-request-presentation';
 import { normalizeCatalogSearchField, inventorySearchPattern } from './inventory-search';
@@ -54,7 +55,15 @@ export class CatalogRequestsService {
       const repo = manager.getRepository(CatalogRequest);
       // Serialize new requests from the same pharmacy to reject duplicate pending submissions.
       await manager.query('SELECT pg_advisory_xact_lock(74321002, hashtext($1))', [pharmacy.id]);
-      if (data.type !== CatalogRequestType.PRODUCT) {
+      if (data.type === CatalogRequestType.PRODUCT_IMAGES) {
+        const listing = await manager.getRepository(PharmacyProduct).findOne({
+          where: { pharmacy: { id: pharmacy.id }, product: { id: data.payload.productId } },
+          relations: { product: true },
+        });
+        if (!listing) throw new AppError(404, 'Product not listed in your pharmacy');
+        data = { ...data, payload: { productId: listing.product.id, name: listing.product.name } };
+      }
+      if (data.type === CatalogRequestType.LABORATORY || data.type === CatalogRequestType.CATEGORY) {
         const entity = data.type === CatalogRequestType.LABORATORY ? Laboratory : Category;
         const exists = await manager.getRepository(entity).createQueryBuilder('reference')
           .where(catalogIdentitySQL('reference.name') + ' = :name', { name: catalogIdentity(data.payload.name) }).getOne();
@@ -63,7 +72,9 @@ export class CatalogRequestsService {
       const duplicate = repo.createQueryBuilder('request')
         .where('request."pharmacyId" = :pharmacyId AND request.status = :status AND request.type = :type',
           { pharmacyId: pharmacy.id, status: CatalogRequestStatus.PENDING, type: data.type });
-      if (data.type === CatalogRequestType.PRODUCT && data.payload.barcode) {
+      if (data.type === CatalogRequestType.PRODUCT_IMAGES) {
+        duplicate.andWhere("request.payload->>'productId' = :productId", { productId: data.payload.productId });
+      } else if (data.type === CatalogRequestType.PRODUCT && data.payload.barcode) {
         duplicate.andWhere("request.payload->>'barcode' = :barcode", { barcode: data.payload.barcode });
       } else {
         duplicate.andWhere(catalogIdentitySQL("request.payload->>'name'") + ' = :name', { name: catalogIdentity(data.payload.name) });
@@ -81,6 +92,9 @@ export class CatalogRequestsService {
         type: data.type, status: CatalogRequestStatus.PENDING,
         payload: data.payload, pharmacy, requestedBy: user, parentRequest,
       }));
+      if (data.type === CatalogRequestType.PRODUCT || data.type === CatalogRequestType.PRODUCT_IMAGES) {
+        await attachStagedImages(manager, request.id, actor.id, data.imageIds ?? []);
+      }
       const administrators = await manager.getRepository(User).createQueryBuilder('user')
         .innerJoin('user.role', 'role').where('role.code = :role', { role: 'ADMIN' }).getMany();
       if (administrators.length) {
@@ -174,7 +188,19 @@ export class CatalogRequestsService {
       // work for older requests containing invalid or obsolete fields.
       let name = String(request.payload.name ?? '').trim();
       request.reviewNotes = data.notes?.trim() || null;
-      if (data.decision === 'APPROVE') {
+      if (request.type === CatalogRequestType.PRODUCT_IMAGES && data.decision === 'LINK') {
+        throw new AppError(400, 'Image proposals cannot change the target product');
+      }
+      if (request.type === CatalogRequestType.PRODUCT_IMAGES && data.decision === 'APPROVE') {
+        if (data.payload) throw new AppError(400, 'Image proposals cannot change product data');
+        const productId = String(request.payload.productId);
+        const result = await approveExistingProductImages(manager, request.id, productId);
+        name = result.product.name;
+        request.reviewedPayload = { name, productId, imageIds: result.imageIds };
+        request.resolvedEntityId = productId;
+        request.resolution = 'LINKED';
+        request.status = CatalogRequestStatus.APPROVED;
+      } else if (data.decision === 'APPROVE') {
         const validated = CreateCatalogRequestSchema.safeParse({ type: request.type, payload: data.payload ?? request.payload });
         if (!validated.success) throw new AppError(400, 'Invalid catalog request payload');
         const payload = normalizeCatalogPayload(validated.data.payload);

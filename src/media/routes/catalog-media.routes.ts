@@ -2,6 +2,7 @@ import express, { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { authenticateJWT, AuthRequest, requireRole, requirePharmacyAccess } from '@/middleware/auth.middleware';
 import { AppError } from '@/middleware/error.middleware';
+import { MediaService } from '../services/MediaService';
 import { CatalogMediaService } from '../services/CatalogMediaService';
 import { IMAGE_PRESETS, ImageCategory } from '../config/image-presets';
 
@@ -28,6 +29,14 @@ type Handler = (req: AuthRequest, res: Response) => Promise<unknown>;
 const handle = (handler: Handler) => async (req: AuthRequest, res: Response, next: NextFunction) => {
   try { res.setHeader('Cache-Control', 'no-store'); await handler(req, res); } catch (error) { next(error); }
 };
+const staging = new MediaService();
+// Authenticated binary uploads; only a subsequent request transaction can publish them.
+router.post('/catalog-requests/images/stage', authenticateJWT, requireRole('PHARMACIST'), binary('product'),
+  handle(async (req,res) => {
+    const user = actor(req);
+    if (!user.pharmacyId) throw new AppError(403, 'Pharmacy access required');
+    res.status(201).json({ id: await staging.stage(user.id,req.body,'product') });
+  }));
 for (const owner of ['product', 'request'] as const) {
   const path = owner === 'product' ? '/catalog/:id/images' : '/catalog-requests/:id/images';
   const auth = [authenticateJWT, owner === 'product' ? requireRole('ADMIN') : requireRole('ADMIN', 'PHARMACIST')];

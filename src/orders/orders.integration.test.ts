@@ -14,6 +14,8 @@ import { Pharmacy } from '@/pharmacies/models/Pharmacy';
 import { CatalogRequest } from '@/products/models/CatalogRequest';
 import { Laboratory } from '@/products/models/Laboratory';
 import { CatalogProduct } from '@/products/models/CatalogProduct';
+import { MediaAsset } from '@/media/models/MediaAsset';
+import { ProductImage } from '@/media/models/ProductImage';
 import { StockMovement } from '@/products/models/StockMovement';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { Customer } from '@/customers/models/Customer';
@@ -281,6 +283,34 @@ suite('Reservations (isolated PostgreSQL)', () => {
       await request(app).patch(path + '/' + another.id + '/review').set('Authorization', auth(reviewer))
         .send({ decision: 'LINK', entityId: approved.resolvedEntityId }).expect(200);
       expect(await listingRepo.findOneByOrFail({ id: listing.id })).toMatchObject({ active: true, quantity: 9, price: '15.00' });
+      // Stage fixture rows directly to test association/authorization without remote storage.
+      const assets = AppDataSource.getRepository(MediaAsset);
+      const assetIds = [randomUUID(),randomUUID(),randomUUID()];
+      await assets.insert(assetIds.map((id,index) => ({
+        id, provider:'local', storageKey:'test/' + id, category:'product' as const, state:'staged' as const,
+        mimeType:'image/webp',size:20,width:800,height:800,checksum:'test',uploadedBy:index === 2 ? outsider.id : staff.id,
+      })));
+      try {
+        const imageBody = { type:'PRODUCT_IMAGES', payload:{name:'Ignored client name',productId:approved.resolvedEntityId}, imageIds:[assetIds[0]] };
+        await submit(outsider).send(imageBody).expect(404);
+        await submit(staff).send({...imageBody,imageIds:[assetIds[2]]}).expect(409);
+        const imageRequest = (await submit(staff).send(imageBody).expect(201)).body;
+        expect(imageRequest.payload.name).toBe('Correct ' + name);
+        const imagePath = path + '/' + imageRequest.id + '/images';
+        expect((await request(app).get(imagePath).set('Authorization',auth(staff)).expect(200)).body).toMatchObject([{id:assetIds[0],position:0}]);
+        await request(app).get(imagePath).set('Authorization',auth(outsider)).expect(404);
+        await submit(staff).send({...imageBody,imageIds:[assetIds[1]]}).expect(409);
+        await request(app).patch(path+'/'+imageRequest.id+'/review').set('Authorization',auth(reviewer)).send({decision:'APPROVE'}).expect(200);
+        expect(await AppDataSource.getRepository(ProductImage).findOneByOrFail({assetId:assetIds[0]})).toMatchObject({productId:approved.resolvedEntityId,requestId:null,position:0});
+        const second = (await submit(staff).send({...imageBody,imageIds:[assetIds[1]]}).expect(201)).body;
+        await request(app).patch(path+'/'+second.id+'/review').set('Authorization',auth(reviewer)).send({decision:'REJECT',reason:'Not the correct packaging'}).expect(200);
+        expect((await assets.findOneByOrFail({id:assetIds[1]})).state).toBe('deleting');
+        expect(await AppDataSource.getRepository(ProductImage).findOneBy({assetId:assetIds[1]})).toBeNull();
+        expect(await listingRepo.findOneByOrFail({id:listing.id})).toMatchObject({quantity:9,active:true,price:'15.00'});
+      } finally {
+        for(const assetId of assetIds) await AppDataSource.getRepository(ProductImage).delete(assetId);
+        await assets.delete(assetIds);
+      }
       await listingRepo.delete(listing.id);
       await AppDataSource.getRepository(CatalogProduct).delete(approved.resolvedEntityId);
     } finally {
