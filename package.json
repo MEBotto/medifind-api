@@ -75,46 +75,10 @@
   },
   "allowScripts": {
     "bcrypt@6.0.0": true,
-    "sharp@0.34.5": true,
-    "sharp@0": [
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      []
-    ]
+    "sharp@0.35.6": true
   },
   "overrides": {
-    "cross-spawn": "7.1.0"
+    "cross-spawn": "7.1.1",
+    "minimatch@11": "11.0.10"
   }
 }
