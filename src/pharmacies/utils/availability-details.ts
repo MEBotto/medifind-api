@@ -1,15 +1,13 @@
 import { Pharmacy } from '../models/Pharmacy';
-import { localParts, nextRegularClosing, nextRegularOpening } from './availability';
-import { isOpenAt } from './opening-hours';
+import { localScheduleParts, isRegularlyOpen, nextRegularClosing, nextRegularOpening } from './availability';
 
 export function availabilityDetails(pharmacy: Pharmacy, now: Date, activeShiftId?: string) {
-  const local = localParts(now);
+  const local = localScheduleParts(now);
   const onDuty = Boolean(activeShiftId && pharmacy.shift?.id === activeShiftId);
-  const regularlyOpen = Boolean(pharmacy.open24Hours ||
-    isOpenAt(pharmacy.weeklyHours ?? [], local.dayOfWeek, local.time));
+  const regularlyOpen = isRegularlyOpen(pharmacy, local);
   const openNow = onDuty || regularlyOpen;
   const nextOpeningAt = openNow ? null : nextRegularOpening(pharmacy, now);
-  const nextClosingAt = onDuty || pharmacy.open24Hours || !regularlyOpen
+  const nextClosingAt = onDuty || !regularlyOpen
     ? null : nextRegularClosing(pharmacy, now);
   return {
     onDuty, openNow, status: onDuty ? 'ON_DUTY' : openNow ? 'OPEN' : 'CLOSED',

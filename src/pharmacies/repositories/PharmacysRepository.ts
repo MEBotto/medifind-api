@@ -70,18 +70,28 @@ class PharmacysRepository {
           qb.setParameter('currentInstant', now.toISOString());
           const weekday = `EXTRACT(ISODOW FROM ${localNow})`;
           const clock = `to_char(${localNow}, 'HH24:MI')`;
-          const hoursOpen = `(pharmacy."open24Hours" = true OR EXISTS (
+          const regularHoursOpen = `(pharmacy."open24Hours" = true OR EXISTS (
             SELECT 1 FROM jsonb_array_elements(pharmacy."weeklyHours") AS hours(entry)
             WHERE (
               ((hours.entry->>'dayOfWeek')::int = ${weekday}
                 AND hours.entry->>'opensAt' <= ${clock}
                 AND (hours.entry->>'closesAt' > ${clock} OR hours.entry->>'closesAt' < hours.entry->>'opensAt'))
-              OR ((hours.entry->>'dayOfWeek')::int = CASE WHEN ${weekday} = 1 THEN 7 ELSE ${weekday} - 1 END
+              OR (NOT EXISTS (SELECT 1 FROM jsonb_array_elements(pharmacy."specialHours") previous(entry)
+                  WHERE previous.entry->>'date' = to_char(${localNow} - interval '1 day','YYYY-MM-DD'))
+                AND (hours.entry->>'dayOfWeek')::int = CASE WHEN ${weekday} = 1 THEN 7 ELSE ${weekday} - 1 END
                 AND hours.entry->>'closesAt' < hours.entry->>'opensAt'
                 AND hours.entry->>'closesAt' > ${clock})
             )
           ))`;
-          const dutyOpen = dutyShiftId ? 'shift.id = :openDutyShiftId' : 'FALSE';
+          const today = `to_char(${localNow}, 'YYYY-MM-DD')`;
+          const hoursOpen = `COALESCE((
+            SELECT (exception.entry->>'open24Hours')::boolean OR EXISTS (
+              SELECT 1 FROM jsonb_array_elements(exception.entry->'intervals') AS slot(entry)
+              WHERE slot.entry->>'opensAt' <= ${clock} AND slot.entry->>'closesAt' > ${clock}
+            ) FROM jsonb_array_elements(pharmacy."specialHours") AS exception(entry)
+            WHERE exception.entry->>'date' = ${today} LIMIT 1
+          ), ${regularHoursOpen})`;
+          const dutyOpen = dutyShiftId ? 'COALESCE(shift.id = :openDutyShiftId,FALSE)' : 'FALSE';
           qb.andWhere(filters.openNow ? `(${hoursOpen} OR ${dutyOpen})` : `(NOT ${hoursOpen} AND NOT (${dutyOpen}))`,
             dutyShiftId ? { openDutyShiftId: dutyShiftId } : {});
         }

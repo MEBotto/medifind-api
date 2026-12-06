@@ -26,6 +26,15 @@ export class Pharmacy {
   @Column({ nullable: true })
   name: string;
 
+  @Column({ type: 'text', nullable: true })
+  description: string | null;
+  @Column({ type: 'varchar', length: 254, nullable: true })
+  commercialEmail: string | null;
+  @Column({ type: 'varchar', length: 15, nullable: true })
+  whatsapp: string | null;
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  website: string | null;
+
   @Column({ nullable: true })
   adress: string;
 
@@ -40,6 +49,9 @@ export class Pharmacy {
 
   @Column({ type: 'jsonb', default: [] })
   weeklyHours: { dayOfWeek: number; opensAt: string; closesAt: string }[];
+
+  @Column({ type: 'jsonb', default: [] })
+  specialHours: { date: string; open24Hours: boolean; intervals: { opensAt: string; closesAt: string }[] }[];
 
   @Column({ type: 'boolean', default: false })
   open24Hours: boolean;
