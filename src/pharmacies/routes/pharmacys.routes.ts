@@ -10,8 +10,6 @@ import { ShiftCalendarService } from '@/shifts/services/ShiftCalendarService';
 import { distanceKm } from '../utils/availability';
 import { availabilityDetails } from '../utils/availability-details';
 import { AuthRequest, requirePharmacyAccess } from '@/middleware/auth.middleware';
-import AppDataSource from '@/data-source';
-import { Pharmacy } from '../models/Pharmacy';
 import { PharmacyLocationSchema } from '../dtos/pharmacy-location.dto';
 import { PharmacyHoursSchema, PharmacySpecialHoursSchema } from '../dtos/pharmacy-hours.dto';
 import { sendSuccess, sendError } from '@/utils/api.utils';
