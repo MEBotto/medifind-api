@@ -50,6 +50,9 @@ export class Pharmacy {
   @Column({ type: 'jsonb', default: [] })
   weeklyHours: { dayOfWeek: number; opensAt: string; closesAt: string }[];
 
+  @Column({ type: 'jsonb', default: [] })
+  specialHours: { date: string; open24Hours: boolean; intervals: { opensAt: string; closesAt: string }[] }[];
+
   @Column({ type: 'boolean', default: false })
   open24Hours: boolean;
 

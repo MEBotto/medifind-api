@@ -12,7 +12,8 @@ import { availabilityDetails } from '../utils/availability-details';
 import { AuthRequest, requirePharmacyAccess } from '@/middleware/auth.middleware';
 import AppDataSource from '@/data-source';
 import { Pharmacy } from '../models/Pharmacy';
-import { PharmacyHoursSchema } from '../dtos/pharmacy-hours.dto';
+import { PharmacyLocationSchema } from '../dtos/pharmacy-location.dto';
+import { PharmacyHoursSchema, PharmacySpecialHoursSchema } from '../dtos/pharmacy-hours.dto';
 import { sendSuccess, sendError } from '@/utils/api.utils';
 import { logger } from '@/utils/logger';
 import PharmacysController from '../controllers/PharmacysController';
@@ -100,22 +101,27 @@ router.patch('/:pharmacyId/commercial', authenticateJWT, requirePharmacyAccess, 
   } catch (error) { next(error instanceof z.ZodError ? new AppError(400,'Invalid pharmacy id') : error); }
 });
 
-router.put('/:pharmacyId/hours', authenticateJWT, requirePharmacyAccess, validate(PharmacyHoursSchema),
-  async (req: AuthRequest, res: Response) => {
-    try {
-      const repository = AppDataSource.getRepository(Pharmacy);
-      const pharmacy = await repository.findOneBy({ id: req.params.pharmacyId });
-      if (!pharmacy) { sendError(res, 'Farmacia no encontrada', 404); return; }
-      pharmacy.weeklyHours = req.body.weeklyHours;
-      pharmacy.open24Hours = req.body.open24Hours;
-      const saved = await repository.save(pharmacy);
-      sendSuccess(res, { id: saved.id, weeklyHours: saved.weeklyHours, open24Hours: saved.open24Hours },
-        'Horarios actualizados');
-    } catch (error) {
-      logger.error('Error actualizando horarios de farmacia:', error);
-      sendError(res, 'Error interno del servidor');
-    }
-  });
+router.put('/:pharmacyId/location', authenticateJWT, requirePharmacyAccess, validate(PharmacyLocationSchema), async (req:AuthRequest,res,next)=>{
+  try {
+    const id=z.string().uuid().parse(req.params.pharmacyId);
+    res.setHeader('Cache-Control','no-store');
+    res.json(await commercial.updateLocation(id,req.body,req.user!));
+  } catch(error) { next(error instanceof z.ZodError?new AppError(400,'Invalid pharmacy id'):error); }
+});
+router.put('/:pharmacyId/hours', authenticateJWT, requirePharmacyAccess, validate(PharmacyHoursSchema), async (req:AuthRequest,res,next)=>{
+  try {
+    const id=z.string().uuid().parse(req.params.pharmacyId);
+    const saved=await commercial.updateHours(id,req.body,req.user!);
+    sendSuccess(res,{id:saved.id,weeklyHours:saved.weeklyHours,open24Hours:saved.open24Hours},'Horarios actualizados');
+  } catch(error) { next(error instanceof z.ZodError?new AppError(400,'Invalid pharmacy id'):error); }
+});
+router.put('/:pharmacyId/special-hours', authenticateJWT, requirePharmacyAccess, validate(PharmacySpecialHoursSchema), async (req:AuthRequest,res,next)=>{
+  try {
+    const id=z.string().uuid().parse(req.params.pharmacyId);
+    res.setHeader('Cache-Control','no-store');
+    res.json(await commercial.updateSpecialHours(id,req.body,req.user!));
+  } catch(error) { next(error instanceof z.ZodError?new AppError(400,'Invalid pharmacy id'):error); }
+});
 
 router.get('/:id/availability', authenticateJWT, async (req: AuthRequest, res: Response) => {
   if (!z.string().uuid().safeParse(req.params.id).success) {
@@ -147,7 +153,7 @@ router.get('/:id/availability', authenticateJWT, async (req: AuthRequest, res: R
       ...pharmacyImages(pharmacy), id: pharmacy.id, name: pharmacy.name, address: pharmacy.adress,
       phone: pharmacy.phone, lat: pharmacy.lat, lng: pharmacy.lng,
       shiftCode: pharmacy.shift?.code?.trim() ?? null,
-      open24Hours: pharmacy.open24Hours, weeklyHours: pharmacy.weeklyHours,
+      open24Hours: pharmacy.open24Hours, weeklyHours: pharmacy.weeklyHours, specialHours: pharmacy.specialHours ?? [],
       ...availabilityDetails(pharmacy, now, activeShiftId),
       dutyEndsAt, calendarAvailable, checkedAt: now.toISOString(),
       timeZone: 'America/Argentina/Buenos_Aires',

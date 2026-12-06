@@ -6,8 +6,7 @@ import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
 import { Pharmacy } from '../models/Pharmacy';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
-import { localParts } from '../utils/availability';
-import { isOpenAt } from '../utils/opening-hours';
+import { localScheduleParts, isRegularlyOpen } from '../utils/availability';
 import { activeDutyDate } from '@/shifts/utils/active-duty-date';
 import { ShiftCalendarService } from '@/shifts/services/ShiftCalendarService';
 
@@ -31,12 +30,12 @@ async function context() {
   } catch (error) {
     if (!(error instanceof AppError && error.statusCode === 404)) throw error;
   }
-  return { local: localParts(now), shiftId };
+  return { local: localScheduleParts(now), shiftId };
 }
 
 function serialize(p: Pharmacy, ctx: Awaited<ReturnType<typeof context>>) {
   const onDuty = Boolean(ctx.shiftId && p.shift?.id === ctx.shiftId);
-  const isOpen = onDuty || p.open24Hours || isOpenAt(p.weeklyHours ?? [], ctx.local.dayOfWeek, ctx.local.time);
+  const isOpen = onDuty || isRegularlyOpen(p,ctx.local);
   return {
     ...pharmacyImages(p), id: p.id, name: p.name ?? 'Farmacia', address: p.adress, phone: p.phone,
     lat: p.lat == null ? null : Number(p.lat), lng: p.lng == null ? null : Number(p.lng),
@@ -83,7 +82,7 @@ router.get('/:id', async (req, res, next) => {
       context(),
       AppDataSource.getRepository(PharmacyProduct).count({ where: { pharmacy: { id: parsed.data }, active: true } }),
     ]);
-    res.json({ ...serialize(pharmacy, ctx), productsCount, description: pharmacy.description ?? null,
+    res.json({ ...serialize(pharmacy, ctx), productsCount, specialHours: (pharmacy.specialHours ?? []).filter(row=>row.date >= ctx.local.date), description: pharmacy.description ?? null,
       commercialEmail: pharmacy.commercialEmail ?? null, whatsapp: pharmacy.whatsapp ?? null, website: pharmacy.website ?? null });
   } catch (error) { next(error); }
 });

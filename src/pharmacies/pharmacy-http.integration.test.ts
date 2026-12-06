@@ -133,6 +133,36 @@ suite('Pharmacy HTTP authorization and openNow (isolated PostgreSQL)', () => {
     }
   });
 
+  it('updates location and date-specific schedules only for the assigned pharmacy', async()=>{
+    const id=pharmacies[0].id,base='/api/pharmacys/'+id;
+    const auth='Bearer '+ownerToken;
+    const repo=AppDataSource.getRepository(Pharmacy);
+    const before=await repo.findOneByOrFail({id});
+    const location={address:'Calle nueva 123',lat:-33.1234567,lng:-60.1234567};
+    const specialHours=[{date:'2026-12-25',open24Hours:false,intervals:[]}];
+    try {
+      await request(app).put(base+'/location').set('Authorization','Bearer '+otherToken).send(location).expect(403);
+      await request(app).put(base+'/location').set('Authorization',auth).send({...location,lng:null}).expect(400);
+      expect((await request(app).put(base+'/location').set('Authorization',auth).send(location).expect(200)).body).toMatchObject({address:location.address,lat:-33.123457,lng:-60.123457});
+      await request(app).put(base+'/special-hours').set('Authorization','Bearer '+otherToken).send({specialHours}).expect(403);
+      await request(app).put(base+'/special-hours').set('Authorization',auth).send({specialHours}).expect(200);
+      await request(app).put(base+'/hours').set('Authorization',auth).send({weeklyHours:[],open24Hours:true}).expect(200);
+      const profile=(await request(app).get(base+'/commercial').set('Authorization',auth).expect(200)).body;
+      expect(profile).toMatchObject({specialHours,open24Hours:true,address:location.address});
+      const search=new PharmacysRepository();
+      const now=new Date('2026-12-25T15:00:00Z');
+      const open=await search.findAll(PharmacySearchSchema.parse({openNow:'true',search:suffix}),users[0].id,now);
+      const shut=await search.findAll(PharmacySearchSchema.parse({openNow:'false',search:suffix}),users[0].id,now);
+      expect(open.data.map(p=>p.id)).not.toContain(id);
+      expect(shut.data.map(p=>p.id)).toContain(id);
+      await request(app).put(base+'/special-hours').set('Authorization',auth).send({specialHours:[]}).expect(200);
+      expect((await repo.findOneByOrFail({id})).specialHours).toEqual([]);
+    } finally {
+      await repo.save(before);
+      for(const action of ['PHARMACY_LOCATION_UPDATED','PHARMACY_HOURS_UPDATED','PHARMACY_SPECIAL_HOURS_UPDATED']) await AppDataSource.getRepository(AuditLog).delete({entityId:id,action});
+    }
+  });
+
   it('filters openNow using actual PostgreSQL queries', async () => {
     // No calendar is configured for the current year on this isolated DB.
     const repo = AppDataSource.getRepository(Pharmacy);
