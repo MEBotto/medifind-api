@@ -1,4 +1,7 @@
 import { pharmacyImages } from '@/media/services/MediaPresentation';
+import { PharmacyCommercialSchema } from '../dtos/pharmacy-commercial.dto';
+import { PharmacyCommercialService } from '../services/PharmacyCommercialService';
+import { AppError } from '@/middleware/error.middleware';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { PharmacySearchSchema } from '../dtos/pharmacy-search.dto';
@@ -79,6 +82,22 @@ router.get('/nearby', authenticateJWT, async (req: AuthRequest, res: Response) =
     logger.error('Error buscando farmacias cercanas:', error);
     sendError(res, 'Error al buscar farmacias cercanas', 500);
   }
+});
+
+const commercial = new PharmacyCommercialService();
+router.get('/:pharmacyId/commercial', authenticateJWT, requirePharmacyAccess, async (req: AuthRequest,res,next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.pharmacyId);
+    res.setHeader('Cache-Control','no-store');
+    res.json(await commercial.get(id,req.user!));
+  } catch (error) { next(error instanceof z.ZodError ? new AppError(400,'Invalid pharmacy id') : error); }
+});
+router.patch('/:pharmacyId/commercial', authenticateJWT, requirePharmacyAccess, validate(PharmacyCommercialSchema), async (req: AuthRequest,res,next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.pharmacyId);
+    res.setHeader('Cache-Control','no-store');
+    res.json(await commercial.update(id,req.body,req.user!));
+  } catch (error) { next(error instanceof z.ZodError ? new AppError(400,'Invalid pharmacy id') : error); }
 });
 
 router.put('/:pharmacyId/hours', authenticateJWT, requirePharmacyAccess, validate(PharmacyHoursSchema),

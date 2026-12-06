@@ -26,6 +26,15 @@ export class Pharmacy {
   @Column({ nullable: true })
   name: string;
 
+  @Column({ type: 'text', nullable: true })
+  description: string | null;
+  @Column({ type: 'varchar', length: 254, nullable: true })
+  commercialEmail: string | null;
+  @Column({ type: 'varchar', length: 15, nullable: true })
+  whatsapp: string | null;
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  website: string | null;
+
   @Column({ nullable: true })
   adress: string;
 

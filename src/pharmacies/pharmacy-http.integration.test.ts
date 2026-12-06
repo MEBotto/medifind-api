@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { AuditLog } from '@/audit/models/AuditLog';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import app from '@/app';
@@ -102,6 +103,34 @@ suite('Pharmacy HTTP authorization and openNow (isolated PostgreSQL)', () => {
     const accepted = await request(app).put(url).set('Authorization', `Bearer ${adminToken}`)
       .send({ weeklyHours: [], open24Hours: true });
     expect(accepted.status).toBe(200);
+  });
+
+  it('scopes commercial changes, publishes contact fields and preserves administrative data', async () => {
+    const id = pharmacies[0].id;
+    const url = '/api/pharmacys/' + id + '/commercial';
+    const body = {name:suffix + '-commercial',description:'Public description',phone:'5493411234567',
+      commercialEmail:'contact@example.test',whatsapp:'5493411234567',website:'https://example.test'};
+    await request(app).get(url).expect(401);
+    await request(app).get(url).set('Authorization','Bearer '+otherToken).expect(403);
+    await request(app).patch(url).set('Authorization','Bearer '+otherToken).send(body).expect(403);
+    await request(app).patch(url).set('Authorization','Bearer '+ownerToken).send({idShift:null}).expect(400);
+    await request(app).patch(url).set('Authorization','Bearer '+ownerToken).send({website:'javascript:alert(1)'}).expect(400);
+    const before = await AppDataSource.getRepository(Pharmacy).findOneOrFail({where:{id},relations:{shift:true}});
+    try {
+      const result = await request(app).patch(url).set('Authorization','Bearer '+ownerToken).send(body).expect(200);
+      expect(result.body).toMatchObject({id,...body});
+      expect((await request(app).get(url).set('Authorization','Bearer '+adminToken).expect(200)).body).toMatchObject(body);
+      expect((await request(app).get('/api/public/pharmacies/'+id).expect(200)).body).toMatchObject(body);
+      const after = await AppDataSource.getRepository(Pharmacy).findOneOrFail({where:{id},relations:{shift:true}});
+      expect(after.shift?.id).toBe(before.shift?.id);
+      expect(after.adress).toBe(before.adress);
+      expect(after.weeklyHours).toEqual(before.weeklyHours);
+      expect(await AppDataSource.getRepository(AuditLog).countBy({entityId:id,action:'PHARMACY_COMMERCIAL_UPDATED'})).toBe(1);
+      await request(app).patch(url).set('Authorization','Bearer '+ownerToken).send({description:null}).expect(200);
+    } finally {
+      await AppDataSource.getRepository(Pharmacy).save(before);
+      await AppDataSource.getRepository(AuditLog).delete({entityId:id,action:'PHARMACY_COMMERCIAL_UPDATED'});
+    }
   });
 
   it('filters openNow using actual PostgreSQL queries', async () => {

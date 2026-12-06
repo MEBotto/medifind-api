@@ -83,7 +83,8 @@ router.get('/:id', async (req, res, next) => {
       context(),
       AppDataSource.getRepository(PharmacyProduct).count({ where: { pharmacy: { id: parsed.data }, active: true } }),
     ]);
-    res.json({ ...serialize(pharmacy, ctx), productsCount });
+    res.json({ ...serialize(pharmacy, ctx), productsCount, description: pharmacy.description ?? null,
+      commercialEmail: pharmacy.commercialEmail ?? null, whatsapp: pharmacy.whatsapp ?? null, website: pharmacy.website ?? null });
   } catch (error) { next(error); }
 });
 
