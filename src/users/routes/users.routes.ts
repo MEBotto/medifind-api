@@ -55,7 +55,7 @@ router.get('/', async (req, res, next) => {
       .leftJoinAndSelect('account.pharmacy', 'pharmacy')
       .leftJoinAndSelect('account.person', 'person')
       .select(['account.id', 'account.username', 'account.email', 'account.active', 'account.avatarId', 'role.id', 'role.code', 'pharmacy.id', 'pharmacy.name', 'person.id', 'person.name', 'person.surname']);
-    if (search) query.andWhere('(strpos(lower(account.username), lower(:search)) > 0 OR strpos(lower(account.email), lower(:search)) > 0 OR strpos(lower(concat_ws(' ', person.name, person.surname)), lower(:search)) > 0)', { search });
+    if (search) query.andWhere(`(strpos(lower(account.username), lower(:search)) > 0 OR strpos(lower(account.email), lower(:search)) > 0 OR strpos(lower(concat_ws(' ', person.name, person.surname)), lower(:search)) > 0)`, { search });
     if (role) query.andWhere('role.code = :role', { role });
     if (active !== undefined) query.andWhere('account.active = :active', { active: active === 'true' });
     if (pharmacyId) query.andWhere('pharmacy.id = :pharmacyId', { pharmacyId });
