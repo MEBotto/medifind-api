@@ -8,6 +8,8 @@ import { Pharmacy } from '../models/Pharmacy';
 import { PharmacyProduct } from '@/products/models/PharmacyProduct';
 import { localScheduleParts, isRegularlyOpen } from '../utils/availability';
 import { activeDutyDate } from '@/shifts/utils/active-duty-date';
+import { CalendarQuerySchema } from '@/shifts/dtos/annual-shift-config.dto';
+import { buildPublicSchedule } from '../utils/public-schedule';
 import { ShiftCalendarService } from '@/shifts/services/ShiftCalendarService';
 
 const router = Router();
@@ -69,6 +71,36 @@ router.get('/', async (req, res, next) => {
     }
     const [rows, total] = await qb.skip((page - 1) * limit).take(limit).getManyAndCount();
     res.json({ data: rows.map(map), total, page, limit, totalPages: Math.ceil(total / limit) });
+  } catch (error) { next(error); }
+});
+
+router.get('/:id/schedule', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const query = CalendarQuerySchema.safeParse(req.query);
+    if (!id.success || !query.success) throw new AppError(400, 'Invalid pharmacy schedule parameters');
+    const pharmacy = await AppDataSource.getRepository(Pharmacy).findOne({ where: { id: id.data }, relations: { shift: true } });
+    if (!pharmacy) throw new AppError(404, 'Pharmacy not found');
+    const { year, month } = query.data;
+    const previous = new Date(Date.UTC(year, month - 2, 1));
+    const service = new ShiftCalendarService();
+    async function calendar(y: number, m: number) {
+      try { return await service.getCalendar(y, m); }
+      catch (error) {
+        if (error instanceof AppError && error.statusCode === 404) return null;
+        throw error;
+      }
+    }
+    const [current, prior] = pharmacy.shift
+      ? await Promise.all([calendar(year, month), calendar(previous.getUTCFullYear(), previous.getUTCMonth() + 1)])
+      : [null, null];
+    const dutyDates = [...(prior?.days ?? []), ...(current?.days ?? [])]
+      .filter(day => day.shiftId === pharmacy.shift?.id).map(day => day.date);
+    res.json({ year, month, today: localScheduleParts(new Date()).date,
+      dutyCalendarConfigured: Boolean(!pharmacy.shift || current),
+      previousDutyCalendarConfigured: Boolean(!pharmacy.shift || prior),
+      days: buildPublicSchedule(pharmacy, year, month, dutyDates),
+    });
   } catch (error) { next(error); }
 });
 
