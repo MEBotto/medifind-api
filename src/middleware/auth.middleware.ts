@@ -29,7 +29,7 @@ export const authenticateJWT = async (req: AuthRequest, _res: Response, next: Ne
     const user = await AppDataSource.getRepository(User).findOne({
       where: { id: decoded.id }, relations: { role: true, pharmacy: true },
     });
-    if (!user || user.email !== decoded.email || (decoded.cv ?? 0) !== user.credentialVersion) { next(new AppError(401, 'Account no longer available')); return; }
+    if (!user || !user.active || user.email !== decoded.email || (decoded.cv ?? 0) !== user.credentialVersion) { next(new AppError(401, 'Account no longer available')); return; }
     // Legacy JWTs without sid are allowed until their original expiry.
     if (decoded.sid !== undefined) {
       if (typeof decoded.sid !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(decoded.sid)) {

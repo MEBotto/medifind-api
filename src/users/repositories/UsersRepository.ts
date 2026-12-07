@@ -44,7 +44,7 @@ class UsersRepository {
 
   async verifyCredentials(email: string, password: string): Promise<User | null> {
     const user = await this.findByEmail(email);
-    if (!user) return null;
+    if (!user || !user.active) return null;
     const isPasswordValid = await bcrypt.compare(password, user.password);
     return isPasswordValid ? user : null;
   }

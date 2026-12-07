@@ -63,6 +63,7 @@ class RolesRepository {
         throw new AppError(404, 'Role no encontrado');
       }
 
+      if (['ADMIN', 'PHARMACIST', 'CUSTOMER'].includes(entity.code)) throw new AppError(403, 'Core roles are protected');
       await this.ormRepository.remove(entity);
     } catch (error) {
       if (error instanceof AppError) throw error;
