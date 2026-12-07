@@ -15,6 +15,7 @@ import AppDataSource from '@/data-source';
 import { Person } from '@/customers/models/Person';
 import { AuditLog } from '@/audit/models/AuditLog';
 import { User } from './models/User';
+import { RefreshSession } from './models/RefreshSession';
 import { Role } from '@/roles/models/Role';
 import { DEFAULT_ROLES } from '@/roles/constants/role-codes';
 import { getJwtSecret } from '@/utils/jwt-secret';
@@ -93,6 +94,69 @@ suite('Authentication API (isolated PostgreSQL)', () => {
     token = response.body.data.token;
 
     expect(() => jwt.verify(token, getJwtSecret())).not.toThrow();
+  });
+
+  it('creates staff, changes pharmacy, disables access and reactivates accounts without deleting history', async () => {
+    const users = AppDataSource.getRepository(User);
+    const roles = AppDataSource.getRepository(Role);
+    const pharmacies = AppDataSource.getRepository(Pharmacy);
+    const adminRole = await roles.findOneByOrFail({ code: 'ADMIN' });
+    const own = await pharmacies.save({ name: 'Admin access test A' });
+    const other = await pharmacies.save({ name: 'Admin access test B' });
+    const unique = randomUUID();
+    const actor = await users.save({ username: unique, email: unique + '@example.test', password: 'test-only', role: adminRole });
+    const auth = 'Bearer ' + jwt.sign({ id: actor.id, email: actor.email }, getJwtSecret(), { expiresIn: '5m' });
+    const ids = [actor.id];
+    const create = async (roleCode: 'ADMIN' | 'PHARMACIST', pharmacyId?: string) => {
+      const key = randomUUID();
+      const response = await request(app).post('/api/users').set('Authorization', auth).send({
+        username: key, email: key + '@example.test', password: 'TestPassword123!',
+        firstName: 'Ana', lastName: 'Test', roleCode, ...(pharmacyId ? { pharmacyId } : {}),
+      }).expect(201);
+      ids.push(response.body.data.id);
+      expect(response.body.data).toMatchObject({ firstName: 'Ana', lastName: 'Test', active: true, role: roleCode, pharmacyId: pharmacyId ?? null });
+      expect(response.body.data.password).toBeUndefined();
+      return response.body.data as { id: string; email: string; username: string };
+    };
+    try {
+      const admin = await create('ADMIN');
+      const staff = await create('PHARMACIST', own.id);
+      const login = () => request(app).post('/api/auth/login').send({ email: staff.email, password: 'TestPassword123!' });
+      const logged = await login().expect(200);
+      const staffAuth = 'Bearer ' + logged.body.data.token;
+      const access = '/api/users/' + staff.id + '/access';
+      await request(app).patch(access).set('Authorization', staffAuth).send({ active: false }).expect(403);
+      await request(app).patch('/api/users/' + actor.id + '/access').set('Authorization', auth).send({ active: false }).expect(403);
+      await request(app).patch(access).set('Authorization', auth).send({ pharmacyId: null }).expect(400);
+      await request(app).patch(access).set('Authorization', auth).send({ pharmacyId: other.id }).expect(200);
+      await request(app).get('/api/auth/me').set('Authorization', staffAuth).expect(401);
+      const loggedAgain = await login().expect(200);
+      const newAuth = 'Bearer ' + loggedAgain.body.data.token;
+      const me = await request(app).get('/api/auth/me').set('Authorization', newAuth).expect(200);
+      expect(me.body.data.pharmacyId).toBe(other.id);
+      const list = await request(app).get('/api/users').query({ search: staff.username, role: 'PHARMACIST', active: 'true', pharmacyId: other.id }).set('Authorization', auth).expect(200);
+      expect(list.body.data.total).toBe(1);
+      await request(app).delete('/api/users/' + staff.id).set('Authorization', auth).expect(200);
+      await request(app).get('/api/auth/me').set('Authorization', newAuth).expect(401);
+      await login().expect(401);
+      expect((await users.findOneByOrFail({ id: staff.id })).active).toBe(false);
+      await request(app).patch(access).set('Authorization', auth).send({ active: true }).expect(200);
+      await login().expect(200);
+      await request(app).put('/api/users/' + staff.id + '/password').set('Authorization', auth).send({ password: 'AnotherPassword123!' }).expect(200);
+      await login().expect(401);
+      await request(app).post('/api/auth/login').send({ email: staff.email, password: 'AnotherPassword123!' }).expect(200);
+      await request(app).patch('/api/users/' + admin.id + '/access').set('Authorization', auth).send({ roleCode: 'PHARMACIST', pharmacyId: own.id }).expect(200);
+      expect((await users.findOne({ where: { id: admin.id }, relations: { role: true } }))?.role.code).toBe('PHARMACIST');
+    } finally {
+      for (const id of ids) {
+        const user = await users.findOne({ where: { id }, relations: { person: true } });
+        await AppDataSource.getRepository(RefreshSession).delete({ userId: id });
+        await AppDataSource.getRepository(AuditLog).delete({ entityType: 'User', entityId: id });
+        await users.delete(id);
+        if (user?.person) await AppDataSource.getRepository(Person).delete(user.person.id);
+      }
+      await pharmacies.delete([own.id, other.id]);
+    }
   });
 
   it('rejects an incorrect password', async () => {
