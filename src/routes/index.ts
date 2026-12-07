@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import reportRoutes from '@/reports/routes/pharmacy-reports.routes';
 import catalogMediaRoutes from '@/media/routes/catalog-media.routes';
 import mediaRoutes from '@/media/routes/media.routes';
 import userRoutes from '@/users/routes/users.routes';
@@ -50,6 +51,7 @@ router.use('/shiftrotationruleshifts', shiftRotationRuleShiftRoutes);
 router.use('/pharmacys', pharmacyRoutes);
 router.use('/public/pharmacies', publicPharmacyRoutes);
 router.use('/orders', orderRoutes);
+router.use('/reports', reportRoutes);
 router.use('/cart', cartRoutes);
 router.use('/orderitems', orderItemRoutes);
 router.use('/customers', customerRoutes);

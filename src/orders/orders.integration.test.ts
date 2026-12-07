@@ -110,6 +110,56 @@ suite('Reservations (isolated PostgreSQL)', () => {
     } finally { await AppDataSource.destroy(); }
   });
 
+  it('aggregates owned pharmacy reports, fills empty dates and rejects foreign access', async () => {
+    const roles = AppDataSource.getRepository(Role);
+    const users = AppDataSource.getRepository(User);
+    const pharmacies = AppDataSource.getRepository(Pharmacy);
+    const orders = AppDataSource.getRepository(Order);
+    const items = AppDataSource.getRepository(OrderItem);
+    const logs = AppDataSource.getRepository(AuditLog);
+    const movements = AppDataSource.getRepository(StockMovement);
+    const staffRole = await roles.findOneBy({ code: 'PHARMACIST' }) ?? await roles.save({ code: 'PHARMACIST' });
+    const own = await pharmacies.save({ name: 'Report test' });
+    const foreign = await pharmacies.save({ name: 'Foreign report test' });
+    const key = randomUUID();
+    const staff = await users.save({ username: key, email: key + '@example.test', password: 'test-only', role: staffRole, pharmacy: own });
+    const auth = 'Bearer ' + jwt.sign({ id: staff.id, email: staff.email }, getJwtSecret(), { expiresIn: '5m' });
+    const url = '/api/reports/pharmacy/' + own.id + '?dateFrom=2026-12-01&dateTo=2026-12-03';
+    const owned = await orders.save([
+      { pharmacy: own, date: new Date('2026-12-01T12:00:00Z'), state: OrderState.DELIVERED, estimatedKnownSubtotal: '120.50', hasUnknownPrice: true },
+      { pharmacy: own, date: new Date('2026-12-03T12:00:00Z'), state: OrderState.CANCELLED, estimatedKnownSubtotal: '999.00' },
+      { pharmacy: own, date: new Date('2026-11-30T12:00:00Z'), state: OrderState.PENDING },
+      { pharmacy: foreign, date: new Date('2026-12-01T12:00:00Z'), state: OrderState.DELIVERED },
+    ]);
+    try {
+      await items.save({ order: owned[0], productName: 'Report sample', amount: 3 });
+      await logs.save([
+        { pharmacyId: own.id, entityType: 'Order', entityId: owned[0].id, action: 'PHARMACY_ORDER_TRANSITION', newValues: { state: 'preparing' }, createdAt: new Date('2026-12-01T15:00:00Z') },
+        { pharmacyId: own.id, entityType: 'Order', entityId: owned[0].id, action: 'PHARMACY_ORDER_TRANSITION', newValues: { state: 'ready' }, createdAt: new Date('2026-12-01T15:30:00Z') },
+      ]);
+      await movements.save({ pharmacyId: own.id, listingId: randomUUID(), productName: 'Report sample', kind: 'RESTOCK', beforeQuantity: 0, afterQuantity: 5, delta: 5, actorKind: 'SYSTEM', createdAt: new Date('2026-12-01T12:00:00Z') });
+      await request(app).get(url).expect(401);
+      await request(app).get(url.replace(own.id, foreign.id)).set('Authorization', auth).expect(403);
+      await request(app).get(url.replace('2026-12-03', '2025-12-03')).set('Authorization', auth).expect(400);
+      const response = await request(app).get(url).set('Authorization', auth).expect(200);
+      expect(response.body.data).toMatchObject({
+        current: { total: 2, delivered: 1, cancelled: 1, estimatedKnownSubtotal: '120.50', ordersWithUnknownPrice: 1 },
+        previous: { total: 1 }, products: [{ name: 'Report sample', units: 3, orders: 1 }],
+        inventory: { active: 0, low: 0, out: 0 },
+        movements: [{ kind: 'RESTOCK', incoming: 5, outgoing: 0 }],
+        preparation: { samples: 1, averageMinutes: 30 },
+      });
+      expect(response.body.data.series.map((row: {total: number}) => row.total)).toEqual([1, 0, 1]);
+    } finally {
+      await movements.delete({ pharmacyId: own.id });
+      await logs.delete({ pharmacyId: own.id });
+      await items.delete({ order: { id: owned[0].id } });
+      await orders.delete(owned.map(order => order.id));
+      await users.delete(staff.id);
+      await pharmacies.delete([own.id, foreign.id]);
+    }
+  });
+
   it('marks the complete owned inbox as read, preserves timestamps and isolates other accounts', async () => {
     const repo = AppDataSource.getRepository(Notification);
     const auth = 'Bearer ' + jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '5m' });
