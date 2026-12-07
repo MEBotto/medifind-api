@@ -30,6 +30,9 @@ export class User {
   @Column()
   password: string;
 
+  @Column({ type: 'boolean', default: true })
+  active: boolean;
+
   @Column({ type: 'int', default: 0 })
   credentialVersion: number;
 

@@ -47,6 +47,9 @@ class RolesRepository {
         throw new AppError(404, 'Role no encontrado');
       }
 
+      if (['ADMIN', 'PHARMACIST', 'CUSTOMER'].includes(entity.code) && data.code !== undefined && data.code !== entity.code) {
+        throw new AppError(403, 'Core role codes are protected');
+      }
       Object.assign(entity, data);
       return await this.ormRepository.save(entity);
     } catch (error) {
@@ -63,6 +66,7 @@ class RolesRepository {
         throw new AppError(404, 'Role no encontrado');
       }
 
+      if (['ADMIN', 'PHARMACIST', 'CUSTOMER'].includes(entity.code)) throw new AppError(403, 'Core roles are protected');
       await this.ormRepository.remove(entity);
     } catch (error) {
       if (error instanceof AppError) throw error;
