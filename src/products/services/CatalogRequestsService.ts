@@ -118,6 +118,10 @@ export class CatalogRequestsService {
     return AppDataSource.transaction('REPEATABLE READ', async manager => {
       const owned = manager.getRepository(CatalogRequest).createQueryBuilder('request');
       if (actor.role !== 'ADMIN') owned.where('request."pharmacyId" = :pharmacyId', { pharmacyId: actor.pharmacyId });
+      if (filters.pharmacyId) {
+        if (actor.role !== 'ADMIN') throw new AppError(403, 'Admin access required for pharmacy filter');
+        owned.andWhere('request."pharmacyId" = :filterPharmacyId', { filterPharmacyId: filters.pharmacyId });
+      }
       const counts = await owned.clone().select('request.status', 'status').addSelect('COUNT(*)', 'count')
         .groupBy('request.status').getRawMany<{ status: CatalogRequestStatus; count: string }>();
       const summary = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
@@ -125,7 +129,14 @@ export class CatalogRequestsService {
       const matching = owned.clone();
       if (filters.status) matching.andWhere('request.status = :status', { status: filters.status });
       if (filters.type) matching.andWhere('request.type = :type', { type: filters.type });
-      if (filters.search) matching.andWhere("strpos(" + normalizeCatalogSearchField("request.payload->>'name'") + ", " + normalizeCatalogSearchField(':search') + ") > 0", { search: filters.search });
+      if (filters.search) {
+        if (actor.role === 'ADMIN') {
+          matching.leftJoin('request.pharmacy', 'searchPharmacy');
+          matching.andWhere('(strpos(' + normalizeCatalogSearchField("request.payload->>'name'") + ', ' + normalizeCatalogSearchField(':search') + ') > 0 OR strpos(' + normalizeCatalogSearchField('searchPharmacy.name') + ', ' + normalizeCatalogSearchField(':search') + ') > 0)', { search: filters.search });
+        } else {
+          matching.andWhere("strpos(" + normalizeCatalogSearchField("request.payload->>'name'") + ", " + normalizeCatalogSearchField(':search') + ") > 0", { search: filters.search });
+        }
+      }
       const total = await matching.getCount();
       const totalPages = Math.ceil(total / filters.limit);
       const page = Math.min(filters.page, Math.max(1, totalPages));

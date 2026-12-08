@@ -37,6 +37,7 @@ const positive = (max: number) => z.string().regex(/^[1-9]\d*$/).transform(Numbe
 export const CatalogRequestPageSchema = z.object({
   page: positive(1000000).optional().transform(v => v ?? 1),
   limit: positive(50).optional().transform(v => v ?? 6),
+  pharmacyId: z.string().uuid().optional(),
   status: z.nativeEnum(CatalogRequestStatus).optional(),
   type: z.nativeEnum(CatalogRequestType).optional(),
   search: z.string().trim().max(120).optional(),
