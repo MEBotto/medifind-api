@@ -9,6 +9,9 @@ import { CatalogRequestsService } from '../services/CatalogRequestsService';
 import { presentCatalogRequest } from '../services/catalog-request-presentation';
 import { InventorySearchLimiter } from '../services/inventory-search';
 
+import { SuggestionQuerySchema } from '../services/catalog-suggestion-score';
+import { catalogSuggestions } from '../services/catalog-suggestions';
+
 const router = Router();
 const limiter = new InventorySearchLimiter();
 const service = new CatalogRequestsService();
@@ -29,6 +32,23 @@ router.get('/page', authenticateJWT, requireRole('ADMIN', 'PHARMACIST'),
       if (!parsed.success) throw new AppError(400, 'Invalid request filters');
       res.setHeader('Cache-Control', 'no-store');
       res.json(await service.findPage(req.user, parsed.data));
+    } catch (error) { next(error); }
+  });
+
+router.get('/suggestions', authenticateJWT, requireRole('ADMIN', 'PHARMACIST'),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) throw new AppError(401, 'Authentication required');
+      if (req.user.role === 'PHARMACIST' && !req.user.pharmacyId) throw new AppError(403, 'Pharmacy access required');
+      const parsed = SuggestionQuerySchema.safeParse(req.query);
+      if (!parsed.success) throw new AppError(400, 'Invalid suggestion parameters');
+      const retry = limiter.consume(req.user.id);
+      if (retry) {
+        res.setHeader('Retry-After', String(retry));
+        throw new AppError(429, 'Too many searches');
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await catalogSuggestions(parsed.data));
     } catch (error) { next(error); }
   });
 
