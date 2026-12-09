@@ -1,4 +1,5 @@
 import { catalogIdentity, catalogIdentitySQL, catalogUnitSQL, canonicalCatalogUnit, normalizeCatalogPayload } from './catalog-normalization';
+import { applyReviewImages, type ReviewImageSelection } from '@/media/services/ReviewImageSelection';
 import { attachStagedImages, approveExistingProductImages } from '@/media/services/RequestImageService';
 import { In } from 'typeorm';
 import { presentCatalogRequest } from './catalog-request-presentation';
@@ -195,6 +196,14 @@ export class CatalogRequestsService {
         .getOne();
       if (!request) throw new AppError(404, 'Request not found');
       if (request.status !== CatalogRequestStatus.PENDING) throw new AppError(409, 'Request already reviewed');
+      let appliedImages: ReviewImageSelection | undefined;
+      if (data.decision === 'APPROVE' && data.imageSelection) {
+        if (request.type !== CatalogRequestType.PRODUCT && request.type !== CatalogRequestType.PRODUCT_IMAGES)
+          throw new AppError(400, 'Image selection is only allowed for product requests');
+        if (request.type === CatalogRequestType.PRODUCT_IMAGES && !data.imageSelection.imageIds.length)
+          throw new AppError(400, 'At least one image is required');
+        appliedImages = await applyReviewImages(manager, request.id, actor.id, data.imageSelection);
+      }
       // Only creation needs a valid corrected payload. Rejection and linking also
       // work for older requests containing invalid or obsolete fields.
       let name = String(request.payload.name ?? '').trim();
@@ -284,6 +293,7 @@ export class CatalogRequestsService {
           request.resolvedEntityId = createdProduct.id;
           request.reviewedPayload = { ...payload, ...(laboratoryId ? { laboratoryId } : {}) };
           delete request.reviewedPayload.parentRequestId;
+          if (appliedImages) request.reviewedPayload.imageIds = appliedImages.imageIds;
           // Promote approved request images atomically with the catalog product.
           await manager.query('UPDATE "product_images" SET "productId" = $1, "requestId" = NULL WHERE "requestId" = $2', [createdProduct.id, request.id]);
           // The requesting pharmacy receives a private, inactive draft listing.
@@ -352,7 +362,7 @@ export class CatalogRequestsService {
       await manager.getRepository(AuditLog).save({
         action: request.status === CatalogRequestStatus.APPROVED ? 'CATALOG_REQUEST_APPROVED' : 'CATALOG_REQUEST_REJECTED',
         entityType: 'CatalogRequest', entityId: request.id, userId: actor.id,
-        oldValues: { payload: request.payload, status: CatalogRequestStatus.PENDING },
+        oldValues: { payload: request.payload, status: CatalogRequestStatus.PENDING, ...(appliedImages ? { imageIds: appliedImages.originalIds } : {}) },
         newValues: { type: request.type, status: request.status, reason: request.rejectionReason, reviewedPayload: request.reviewedPayload, reviewNotes: request.reviewNotes, resolvedEntityId: request.resolvedEntityId, resolution: request.resolution },
       });
       return request;
