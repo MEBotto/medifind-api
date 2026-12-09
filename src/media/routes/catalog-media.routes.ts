@@ -37,6 +37,13 @@ router.post('/catalog-requests/images/stage', authenticateJWT, requireRole('PHAR
     if (!user.pharmacyId) throw new AppError(403, 'Pharmacy access required');
     res.status(201).json({ id: await staging.stage(user.id,req.body,'product') });
   }));
+// Review uploads stay staged until the administrator confirms approval.
+router.post('/catalog-requests/:id/review-images/stage', authenticateJWT, requireRole('ADMIN'), binary('product'),
+  handle(async (req, res) => {
+    const user = actor(req);
+    await service.gallery('request', id(req.params.id), user);
+    res.status(201).json({ id: await staging.stage(user.id, req.body, 'product') });
+  }));
 for (const owner of ['product', 'request'] as const) {
   const path = owner === 'product' ? '/catalog/:id/images' : '/catalog-requests/:id/images';
   const auth = [authenticateJWT, owner === 'product' ? requireRole('ADMIN') : requireRole('ADMIN', 'PHARMACIST')];
