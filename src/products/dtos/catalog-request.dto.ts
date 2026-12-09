@@ -24,7 +24,7 @@ export const CreateCatalogRequestSchema = z.discriminatedUnion('type', [
 ]);
 
 export const ReviewCatalogRequestSchema = z.discriminatedUnion('decision', [
-  z.object({ decision: z.literal('APPROVE'), payload: z.union([product, named]).optional(), notes: z.string().trim().max(2000).optional() }).strict(),
+  z.object({ decision: z.literal('APPROVE'), payload: z.union([product, named]).optional(), imageSelection: z.object({ originalIds: proposalImageIds, imageIds: proposalImageIds }).strict().optional(), notes: z.string().trim().max(2000).optional() }).strict(),
   z.object({ decision: z.literal('LINK'), entityId: z.string().uuid(), notes: z.string().trim().max(2000).optional() }).strict(),
   z.object({ decision: z.literal('REJECT'), reason: z.string().trim().min(3).max(2000), notes: z.string().trim().max(2000).optional() }).strict(),
 ]);
