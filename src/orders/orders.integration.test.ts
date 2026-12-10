@@ -110,6 +110,30 @@ suite('Reservations (isolated PostgreSQL)', () => {
     } finally { await AppDataSource.destroy(); }
   });
 
+  it('blocks public catalog, cart mutations and checkout for a disabled master without altering local inventory', async () => {
+    const products = AppDataSource.getRepository(CatalogProduct);
+    const original = await products.findOneByOrFail({ id: product.id });
+    const before = await stock();
+    await cart.setQuantity(user.id, listing.id, 1);
+    try {
+      await products.update(product.id, { active: false, deactivationReason: 'Retirado para revisión', statusChangedAt: new Date() });
+      await request(app).get('/api/catalog/' + product.id).expect(404);
+      await request(app).get('/api/catalog/listings/' + listing.id).expect(404);
+      const current = await cart.get(user.id);
+      expect(current.items.find(item => item.listingId === listing.id)).toMatchObject({ available: false, sufficientStock: false, unavailableReason: 'CATALOG_PRODUCT_DISABLED' });
+      await expect(cart.setQuantity(user.id, listing.id, 2)).rejects.toMatchObject({ statusCode: 409 });
+      await expect(checkout.checkout(user.id, input(1), randomUUID())).rejects.toMatchObject({ code: 'CHECKOUT_LISTING_UNAVAILABLE' });
+      expect(await stock()).toBe(before);
+      expect((await AppDataSource.getRepository(PharmacyProduct).findOneByOrFail({ id: listing.id })).active).toBe(true);
+      await products.update(product.id, { active: true, deactivationReason: null, statusChangedAt: new Date() });
+      await request(app).get('/api/catalog/' + product.id).expect(200);
+      expect((await cart.get(user.id)).items.find(item => item.listingId === listing.id)?.available).toBe(true);
+    } finally {
+      await products.update(product.id, { active: original.active, deactivationReason: original.deactivationReason, statusChangedAt: original.statusChangedAt });
+      await cart.remove(user.id, listing.id);
+    }
+  });
+
   it('aggregates owned pharmacy reports, fills empty dates and rejects foreign access', async () => {
     const roles = AppDataSource.getRepository(Role);
     const users = AppDataSource.getRepository(User);
