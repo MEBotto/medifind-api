@@ -14,7 +14,7 @@ export class PublicCatalogService {
       .innerJoinAndSelect('listing.pharmacy', 'pharmacy')
       .leftJoinAndSelect('product.category', 'category')
       .leftJoinAndSelect('product.laboratory', 'laboratory')
-      .where('listing.active = true');
+      .where('listing.active = true AND product.active = true');
   }
 
   async filters(filters: PublicCatalogFiltersQuery = {}) {
@@ -94,7 +94,7 @@ export class PublicCatalogService {
       .innerJoin('product.listings', 'listing', 'listing.active = true AND listing.quantity > 0')
       .leftJoinAndSelect('product.laboratory', 'laboratory')
       .leftJoinAndSelect('product.category', 'category')
-      .where('(product.name ILIKE :term OR product.barcode ILIKE :term OR laboratory.name ILIKE :term)', {
+      .where('product.active = true').andWhere('(product.name ILIKE :term OR product.barcode ILIKE :term OR laboratory.name ILIKE :term)', {
         term: `%${q.replace(/[\\%_]/g, '\\$&')}%`,
       })
       .distinct(true)
@@ -108,7 +108,7 @@ export class PublicCatalogService {
 
   async detail(productId: string) {
     const product = await AppDataSource.getRepository(CatalogProduct).findOne({
-      where: { id: productId }, relations: { laboratory: true, category: true },
+      where: { id: productId, active: true }, relations: { laboratory: true, category: true },
     });
     if (!product) throw new AppError(404, 'Catalog product not found');
     return presentProduct(product, await productImages([product.id]));
@@ -116,7 +116,7 @@ export class PublicCatalogService {
 
   async pharmacyListingDetail(productId: string, pharmacyId: string) {
     const listing = await AppDataSource.getRepository(PharmacyProduct).findOne({
-      where: { product: { id: productId }, pharmacy: { id: pharmacyId }, active: true },
+      where: { product: { id: productId, active: true }, pharmacy: { id: pharmacyId }, active: true },
     });
     if (!listing) throw new AppError(404, 'Listing not found');
     return this.listingDetail(listing.id);
@@ -124,7 +124,7 @@ export class PublicCatalogService {
 
   async listingDetail(id: string) {
     const listing = await AppDataSource.getRepository(PharmacyProduct).findOne({
-      where: { id, active: true }, relations: { product: { laboratory: true, category: true }, pharmacy: true },
+      where: { id, active: true, product: { active: true } }, relations: { product: { laboratory: true, category: true }, pharmacy: true },
     });
     if (!listing) throw new AppError(404, 'Listing not found');
     const { pharmacy } = listing;
@@ -139,7 +139,7 @@ export class PublicCatalogService {
 
   async pharmacies(productId: string, filters: ProductPharmaciesQuery) {
     const product = await AppDataSource.getRepository(CatalogProduct).findOne({
-      where: { id: productId }, relations: { laboratory: true, category: true },
+      where: { id: productId, active: true }, relations: { laboratory: true, category: true },
     });
     if (!product) throw new AppError(404, 'Catalog product not found');
 
@@ -148,6 +148,7 @@ export class PublicCatalogService {
       .innerJoinAndSelect('listing.pharmacy', 'pharmacy')
       .where('listing.productId = :productId', { productId })
       .andWhere('listing.active = true')
+      .innerJoin('listing.product', 'activeProduct', 'activeProduct.active = true')
       .andWhere('listing.quantity > 0');
 
     // Match the existing pharmacy search: spherical distance in km, clamped for numerical safety.
