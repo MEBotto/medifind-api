@@ -84,7 +84,8 @@ export class PharmacyInventoryService {
       const query = manager.getRepository(CatalogProduct).createQueryBuilder('product')
         .leftJoinAndSelect('product.laboratory', 'laboratory')
         .leftJoinAndSelect('product.category', 'category')
-        .where(`NOT EXISTS (SELECT 1 FROM "pharmacy_products" owned WHERE owned."pharmacyId" = :pharmacyId AND owned."productId" = product.id)`, { pharmacyId })
+        .where('product.active = true')
+        .andWhere(`NOT EXISTS (SELECT 1 FROM "pharmacy_products" owned WHERE owned."pharmacyId" = :pharmacyId AND owned."productId" = product.id)`, { pharmacyId })
         .andWhere(`(${['product.name', 'product.barcode', 'product.presentation'].map(field => normalize(field) + ' LIKE :pattern').join(' OR ')}
           OR product."laboratoryId" IN (SELECT lab.id FROM "laboratories" lab WHERE ${normalize('lab.name')} LIKE :pattern)
           OR product."categoryId" IN (SELECT cat.id FROM "categories" cat WHERE ${normalize('cat.name')} LIKE :pattern))`, { pattern })
@@ -106,8 +107,8 @@ export class PharmacyInventoryService {
     const query = repo.createQueryBuilder('product')
       .leftJoinAndSelect('product.laboratory', 'laboratory')
       .leftJoinAndSelect('product.category', 'category')
-      .orderBy('product.name', 'ASC').take(100);
-    if (search?.trim()) query.where('product.name ILIKE :search', { search: `%${search.trim().replace(/[\\%_]/g, '\\$&')}%` });
+      .where('product.active = true').orderBy('product.name', 'ASC').take(100);
+    if (search?.trim()) query.andWhere('product.name ILIKE :search', { search: `%${search.trim().replace(/[\\%_]/g, '\\$&')}%` });
     const products = await query.getMany();
     const galleries = await productImages(products.map(product => product.id));
     return products.map(product => presentProduct(product, galleries));
@@ -118,8 +119,9 @@ export class PharmacyInventoryService {
     return AppDataSource.transaction(async manager => {
       const pharmacy = await manager.findOneBy(Pharmacy, { id: pharmacyId });
       if (!pharmacy) throw new AppError(404, 'Pharmacy not found');
-      const product = await manager.findOneBy(CatalogProduct, { id: data.productId });
+      const product = await manager.findOne(CatalogProduct, { where: { id: data.productId }, lock: { mode: 'pessimistic_read' } });
       if (!product) throw new AppError(404, 'Catalog product not found');
+      if (!product.active) throw new AppError(409, 'Catalog product disabled', undefined, 'CATALOG_PRODUCT_DISABLED');
       const repo = manager.getRepository(PharmacyProduct);
       const exists = await repo.findOne({ where: { pharmacy: { id: pharmacyId }, product: { id: product.id } } });
       if (exists) throw new AppError(409, 'Product already listed in pharmacy');

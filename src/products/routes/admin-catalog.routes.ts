@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { authenticateJWT, requireRole, AuthRequest } from '@/middleware/auth.middleware';
 import { AppError } from '@/middleware/error.middleware';
 import {
-  AdminCatalogIdSchema, AdminProductCreateSchema, AdminProductUpdateSchema,
+  AdminCatalogIdSchema, AdminProductCreateSchema, AdminProductUpdateSchema, AdminProductStatusSchema,
   AdminProductPageSchema, AdminReferencePageSchema, AdminReferenceSchema,
 } from '../dtos/admin-catalog.dto';
 import { AdminCatalogService } from '../services/AdminCatalogService';
@@ -36,6 +36,9 @@ router.post('/products', handle(async (req, res, actorId) =>
   res.status(201).json(await service.saveProduct(parse(AdminProductCreateSchema, req.body), actorId))));
 router.patch('/products/:id', handle(async (req, res, actorId) =>
   res.json(await service.saveProduct(parse(AdminProductUpdateSchema, req.body), actorId, parse(AdminCatalogIdSchema, req.params.id)))));
+
+router.patch('/products/:id/status', handle(async (req, res, actorId) =>
+  res.json(await service.changeStatus(parse(AdminCatalogIdSchema, req.params.id), parse(AdminProductStatusSchema, req.body), actorId))));
 
 for (const kind of ['categories', 'laboratories'] as const) {
   router.get('/' + kind, handle(async (req, res) =>

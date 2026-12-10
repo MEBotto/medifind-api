@@ -27,6 +27,7 @@ describe('Public catalog detail', () => {
     const response = await request(app).get('/catalog/' + id);
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ ...product, image: null, imageUrl: null, images: [] });
+    expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id, active: true } }));
   });
   it('returns a pharmacy listing without exposing stock', async () => {
     findOne.mockResolvedValue(listing);
@@ -34,7 +35,7 @@ describe('Public catalog detail', () => {
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ listingId: id, product, price: '12.50', available: true });
     expect(response.body).not.toHaveProperty('quantity');
-    expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id, active: true } }));
+    expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id, active: true, product: { active: true } } }));
   });
   it('returns the gallery and primary image in a listing detail', async () => {
     findOne.mockResolvedValue(listing);
@@ -62,7 +63,7 @@ describe('Public catalog detail', () => {
     expect(response.status).toBe(200);
     expect(response.body.listingId).toBe(id);
     expect(findOne).toHaveBeenCalledWith(expect.objectContaining({
-      where: { product: { id }, pharmacy: { id }, active: true },
+      where: { product: { id, active: true }, pharmacy: { id }, active: true },
     }));
   });
   it('rejects missing products', async () => {

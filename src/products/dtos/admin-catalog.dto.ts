@@ -14,6 +14,7 @@ const pageFields = {
 export const AdminReferencePageSchema = z.object(pageFields).strict();
 export const AdminProductPageSchema = z.object({
   ...pageFields,
+  active: z.enum(['true', 'false']).optional(),
   categoryId: z.string().uuid().optional(),
   laboratoryId: z.string().uuid().optional(),
 }).strict();
@@ -36,6 +37,12 @@ export const AdminProductCreateSchema = z.object({
 }).strict();
 export const AdminProductUpdateSchema = AdminProductCreateSchema.partial()
   .refine(value => Object.keys(value).length > 0, 'At least one field is required');
+
+export const AdminProductStatusSchema = z.discriminatedUnion('active', [
+  z.object({ active: z.literal(false), reason: z.string().trim().min(3).max(500) }).strict(),
+  z.object({ active: z.literal(true), reason: z.string().trim().min(3).max(500).optional() }).strict(),
+]);
+export type AdminProductStatus = z.infer<typeof AdminProductStatusSchema>;
 
 export type AdminReferencePage = z.infer<typeof AdminReferencePageSchema>;
 export type AdminProductPage = z.infer<typeof AdminProductPageSchema>;

@@ -16,6 +16,7 @@ export interface SuggestionCandidate {
   id: string;
   name: string;
   nameSimilarity: number;
+  active?: boolean;
   barcode?: string | null;
   dose?: number | null;
   unit?: string | null;
@@ -40,6 +41,7 @@ export function scoreSuggestion(query: SuggestionQuery, candidate: SuggestionCan
     else conflicts.push(label);
   }
   if (query.type === 'PRODUCT') {
+    if (candidate.active === false) conflicts.push('disabled');
     compare('laboratory', 25, query.laboratoryId, candidate.laboratoryId);
     // Dose and unit count separately and are never converted implicitly.
     compare('dose', 10, query.dose, candidate.dose);

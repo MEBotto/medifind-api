@@ -312,6 +312,7 @@ export class CatalogRequestsService {
         if (request.type === CatalogRequestType.PRODUCT) {
           const product = await manager.findOne(CatalogProduct, { where: { id: data.entityId }, relations: { laboratory: true, category: true } });
           if (!product) throw new AppError(404, 'Catalog product not found');
+          if (!product.active) throw new AppError(409, 'Catalog product disabled', undefined, 'CATALOG_PRODUCT_DISABLED');
           const source = await repo.findOne({ where: { id: request.id }, relations: { pharmacy: true } });
           if (!source?.pharmacy) throw new AppError(404, 'Request pharmacy not found');
           // A link must not replace an existing listing or change stock/price.

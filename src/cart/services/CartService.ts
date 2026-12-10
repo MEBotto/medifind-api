@@ -1,3 +1,4 @@
+import { lockCatalogAvailability } from '@/products/services/catalog-availability';
 import { productImages } from '@/media/services/MediaPresentation';
 import { EntityManager, In } from 'typeorm';
 import { createHash } from 'node:crypto';
@@ -27,8 +28,9 @@ export default class CartService {
         presentation: listing.product.presentation,
         quantity: row.quantity,
         price: listing.price,
-        available: listing.active && listing.quantity > 0,
-        sufficientStock: listing.active && listing.quantity >= row.quantity,
+        unavailableReason: !listing.product.active ? 'CATALOG_PRODUCT_DISABLED' : !listing.active ? 'LISTING_INACTIVE' : listing.quantity === 0 ? 'OUT_OF_STOCK' : null,
+        available: listing.product.active && listing.active && listing.quantity > 0,
+        sufficientStock: listing.product.active && listing.active && listing.quantity >= row.quantity,
         updatedAt: row.updatedAt,
       };
     }) };
@@ -50,8 +52,8 @@ export default class CartService {
 
   async setQuantity(userId: string, listingId: string, quantity: number) {
     return this.mutate(userId, async manager => {
-      const listing = await manager.getRepository(PharmacyProduct).findOneBy({ id: listingId });
-      if (!listing || !listing.active || listing.quantity < quantity) {
+      const listing = await manager.getRepository(PharmacyProduct).findOne({ where: { id: listingId }, relations: { product: true } });
+      if (!listing || !listing.active || listing.quantity < quantity || !(await lockCatalogAvailability(manager, [listing.product.id])).has(listing.product.id)) {
         throw new AppError(409, 'Listing unavailable or insufficient stock');
       }
       const repo = manager.getRepository(CartItem);
@@ -78,10 +80,10 @@ export default class CartService {
       }
       const repo = manager.getRepository(CartItem);
       const existing = await repo.findOneBy({ userId, listingId });
-      const listing = await manager.getRepository(PharmacyProduct).findOneBy({ id: listingId });
+      const listing = await manager.getRepository(PharmacyProduct).findOne({ where: { id: listingId }, relations: { product: true } });
       const total = (existing?.quantity ?? 0) + quantity;
       let rejection: string | null = null;
-      if (!listing?.active || listing.quantity < total) rejection = 'Listing unavailable or insufficient stock';
+      if (!listing?.active || listing.quantity < total || !(await lockCatalogAvailability(manager, [listing.product.id])).has(listing.product.id)) rejection = 'Listing unavailable or insufficient stock';
       else if (total > 999) rejection = 'Maximum quantity exceeded';
       else if (!existing && await repo.countBy({ userId }) >= MAX_CART_ITEMS) rejection = 'Cart cannot contain more than 100 listings';
       if (!rejection) await repo.save(repo.create({ userId, listingId, quantity: total }));
@@ -112,7 +114,8 @@ export default class CartService {
       const repo = manager.getRepository(CartItem);
       const existing = await repo.findBy({ userId });
       const byId = new Map(existing.map(item => [item.listingId, item]));
-      const listings = await manager.getRepository(PharmacyProduct).findBy({ id: In(items.map(item => item.listingId)) });
+      const listings = await manager.getRepository(PharmacyProduct).find({ where: { id: In(items.map(item => item.listingId)) }, relations: { product: true } });
+      const activeProducts = await lockCatalogAvailability(manager, listings.map(item => item.product.id));
       const available = new Map(listings.map(item => [item.id, item]));
       let count = existing.length;
       const adjustments: { listingId: string; requestedQuantity: number; addedQuantity: number; reason: string }[] = [];
@@ -122,7 +125,7 @@ export default class CartService {
         const current = previous?.quantity ?? 0;
         let added = 0;
         let reason = 'insufficient_stock';
-        if (!listing?.active || listing.quantity === 0) reason = 'unavailable';
+        if (!listing?.active || !activeProducts.has(listing.product.id) || listing.quantity === 0) reason = 'unavailable';
         else if (!previous && count >= MAX_CART_ITEMS) reason = 'cart_limit';
         else {
           added = Math.min(item.quantity, Math.max(0, Math.min(999, listing.quantity) - current));
