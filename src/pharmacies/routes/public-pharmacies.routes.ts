@@ -112,7 +112,7 @@ router.get('/:id', async (req, res, next) => {
     if (!pharmacy) throw new AppError(404, 'Pharmacy not found');
     const [ctx, productsCount] = await Promise.all([
       context(),
-      AppDataSource.getRepository(PharmacyProduct).count({ where: { pharmacy: { id: parsed.data }, active: true } }),
+      AppDataSource.getRepository(PharmacyProduct).count({ where: { pharmacy: { id: parsed.data }, active: true, product: { active: true } } }),
     ]);
     res.json({ ...serialize(pharmacy, ctx), productsCount, specialHours: (pharmacy.specialHours ?? []).filter(row=>row.date >= ctx.local.date), description: pharmacy.description ?? null,
       commercialEmail: pharmacy.commercialEmail ?? null, whatsapp: pharmacy.whatsapp ?? null, website: pharmacy.website ?? null });
