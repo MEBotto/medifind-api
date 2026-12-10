@@ -21,6 +21,15 @@ export class CatalogProduct {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ type: 'boolean', default: true })
+  active: boolean;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  deactivationReason: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  statusChangedAt: Date | null;
+
   @Column({ type: 'varchar', length: 255 })
   name: string;
 
