@@ -1,3 +1,4 @@
+import { lockCatalogAvailability } from '@/products/services/catalog-availability';
 import { recordStockMovement, notifyStockThreshold } from '@/products/services/StockMovementService';
 import { notifyOrderChange } from './OrderNotificationService';
 import { CartItem } from '@/cart/models/CartItem';
@@ -81,6 +82,7 @@ export default class CheckoutService {
           .orderBy('listing.id', 'ASC')
           .setLock('pessimistic_write', undefined, ['listing'])
           .getMany();
+        const activeProducts = await lockCatalogAvailability(manager, listings.map(listing => listing.product.id));
         const byId = new Map(listings.map(listing => [listing.id, listing]));
         const orderRepo = manager.getRepository(Order);
         const itemRepo = manager.getRepository(OrderItem);
@@ -89,7 +91,7 @@ export default class CheckoutService {
           const lines = group.items.map(item => {
             const listing = byId.get(item.listingId);
             if (!listing || listing.pharmacy.id !== group.pharmacyId ||
-                !listing.active || listing.quantity < item.quantity ||
+                !listing.active || !activeProducts.has(listing.product.id) || listing.quantity < item.quantity ||
                 (listing.price !== null && !/^\d{1,10}\.\d{2}$/.test(listing.price))) {
               throw new AppError(409, 'Listing unavailable or insufficient stock', undefined, 'CHECKOUT_LISTING_UNAVAILABLE');
             }
