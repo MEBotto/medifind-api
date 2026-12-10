@@ -1,12 +1,15 @@
 import { EntityManager } from 'typeorm';
 import AppDataSource from '@/data-source';
 import { AppError } from '@/middleware/error.middleware';
+import { User } from '@/users/models/User';
+import { Notification } from '@/notifications/models/Notification';
+import { publishNotifications } from '@/notifications/realtime/notification-publisher';
 import { AuditLog } from '@/audit/models/AuditLog';
 import { productImages, presentProduct } from '@/media/services/MediaPresentation';
 import { CatalogProduct } from '../models/CatalogProduct';
 import { Category } from '../models/Category';
 import { Laboratory } from '../models/Laboratory';
-import { AdminProductInput, AdminProductPage, AdminReferencePage } from '../dtos/admin-catalog.dto';
+import { AdminProductInput, AdminProductPage, AdminReferencePage, AdminProductStatus } from '../dtos/admin-catalog.dto';
 import { catalogIdentity, catalogIdentitySQL, catalogUnitSQL } from './catalog-normalization';
 import { inventorySearchPattern, normalizeCatalogSearchField } from './inventory-search';
 
@@ -42,6 +45,7 @@ export class AdminCatalogService {
         qb.andWhere('(' + fields.map(field => normalizeCatalogSearchField(field) + ' LIKE :term').join(' OR ') + ')',
           { term: inventorySearchPattern(filters.search) });
       }
+      if (filters.active !== undefined) qb.andWhere('product.active = :active', { active: filters.active === 'true' });
       if (filters.categoryId) qb.andWhere('category.id = :categoryId', { categoryId: filters.categoryId });
       if (filters.laboratoryId) qb.andWhere('laboratory.id = :laboratoryId', { laboratoryId: filters.laboratoryId });
       const total = await qb.getCount();
@@ -72,6 +76,38 @@ export class AdminCatalogService {
   async product(id: string) {
     return AppDataSource.transaction('REPEATABLE READ', async manager =>
       (await this.present(manager, [await this.findProduct(manager, id)]))[0]);
+  }
+
+  async changeStatus(id: string, input: AdminProductStatus, actorId: string) {
+    return AppDataSource.transaction(async manager => {
+      await lockCatalog(manager);
+      const repo = manager.getRepository(CatalogProduct);
+      const product = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!product) throw new AppError(404, 'Catalog product not found');
+      if (product.active === input.active) return (await this.present(manager, [await this.findProduct(manager, id)]))[0];
+      const before = { active: product.active, deactivationReason: product.deactivationReason, statusChangedAt: product.statusChangedAt };
+      product.active = input.active;
+      product.deactivationReason = input.active ? null : input.reason;
+      product.statusChangedAt = new Date();
+      await repo.save(product);
+      await audit(manager, actorId, 'CatalogProduct', id, input.active ? 'CATALOG_PRODUCT_ACTIVATED' : 'CATALOG_PRODUCT_DEACTIVATED', before,
+        { active: product.active, deactivationReason: product.deactivationReason, statusChangedAt: product.statusChangedAt, reason: input.reason ?? null });
+      const users = await manager.getRepository(User).createQueryBuilder('account')
+        .innerJoin('account.role', 'role').innerJoin('account.pharmacy', 'pharmacy')
+        .where('account.active = true AND role.code = :role', { role: 'PHARMACIST' })
+        .andWhere('EXISTS (SELECT 1 FROM pharmacy_products pp WHERE pp."pharmacyId" = pharmacy.id AND pp."productId" = :id)', { id })
+        .select('account.id', 'id').getRawMany<{ id: string }>();
+      if (users.length) {
+        const notifications = await manager.getRepository(Notification).save(users.map(user => ({
+          userId: user.id, type: input.active ? 'CATALOG_PRODUCT_ACTIVATED' : 'CATALOG_PRODUCT_DEACTIVATED',
+          title: input.active ? 'Producto rehabilitado' : 'Producto deshabilitado',
+          message: product.name + (input.active ? ' · Vuelve a estar habilitado en el catálogo maestro.' : ' · Bloqueado globalmente. Motivo: ' + input.reason),
+          catalogRequestId: null, orderId: null, readAt: null,
+        })));
+        await publishNotifications(manager, notifications);
+      }
+      return (await this.present(manager, [await this.findProduct(manager, id)]))[0];
+    });
   }
 
   async saveProduct(input: AdminProductInput, actorId: string, id?: string) {
