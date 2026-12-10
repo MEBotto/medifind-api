@@ -1,5 +1,6 @@
 import {
   Entity,
+  Check,
   Index,
   PrimaryGeneratedColumn,
   Column,
@@ -13,6 +14,7 @@ import { Category } from './Category';
 import { PharmacyProduct } from './PharmacyProduct';
 
 @Entity('catalog_products')
+@Check('CHK_catalog_product_status_reason', '("active" OR ("deactivationReason" IS NOT NULL AND length(trim("deactivationReason")) >= 3))')
 @Index('IDX_inventory_search_product_name', { synchronize: false })
 @Index('IDX_inventory_search_product_barcode', { synchronize: false })
 @Index('IDX_inventory_search_product_presentation', { synchronize: false })
