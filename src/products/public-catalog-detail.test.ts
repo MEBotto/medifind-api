@@ -62,7 +62,7 @@ describe('Public catalog detail', () => {
     expect(response.status).toBe(200);
     expect(response.body.listingId).toBe(id);
     expect(findOne).toHaveBeenCalledWith(expect.objectContaining({
-      where: { product: { id }, pharmacy: { id }, active: true },
+      where: { product: { id, active: true }, pharmacy: { id }, active: true },
     }));
   });
   it('rejects missing products', async () => {
